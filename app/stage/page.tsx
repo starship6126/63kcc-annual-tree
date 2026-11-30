@@ -101,7 +101,7 @@ export default function StagePage() {
     <section className="stage-scene">
       <img className="stage-background" src="/winter-tree.webp" alt="서울의 겨울 야경 앞에 서 있는 크리스마스 트리" />
       <div className="stage-shade" />
-      <div className="stage-intro"><p className="eyebrow">함께 채워가는 우리의 겨울</p><h1>{event?.phase === 'revealed' ? '마음을 열어볼 시간.' : event?.phase === 'expired' ? '따뜻했던 밤을 기억하며.' : '오늘의 마음이 모이는 곳.'}</h1><p>{event?.phase === 'revealed' ? '트리에 도착한 마음을 함께 읽어봐요.' : event?.phase === 'expired' ? '편지 열람이 종료됐어요.' : '한 해의 끝, 전하고 싶은 말을 트리에 걸어주세요.'}</p></div>
+      <div className="stage-intro"><p className="eyebrow">함께 채워가는 우리의 겨울</p><h1>{event?.phase === 'revealed' ? '마음을 열어볼 시간' : event?.phase === 'expired' ? '따뜻했던 밤을 기억하며' : '오늘의 마음이 모이는 곳'}</h1><p>{event?.phase === 'revealed' ? '트리에 도착한 마음을 함께 읽어봐요.' : event?.phase === 'expired' ? '편지 열람이 종료됐어요.' : '한 해의 끝, 전하고 싶은 말을 트리에 걸어주세요.'}</p></div>
       <div className="stage-ornaments" aria-label="트리의 편지 장식">{(event?.phase === 'revealed' ? letters : event?.ornaments ?? []).map((letter, index) => {
         return <button key={letter.id} className="tree-ornament stage-ornament" style={ornamentPosition(index, event?.phase === 'revealed' ? letters.length : event?.ornaments.length ?? 0)} disabled={event?.phase !== 'revealed'} onClick={() => setSelectedLetterId(letter.id)} aria-label={event?.phase === 'revealed' ? `${index + 1}번째 전체편지 읽기` : '공개를 기다리는 편지 장식'}><OrnamentIcon kind={letter.ornament} /></button>;
       })}</div>

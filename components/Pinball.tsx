@@ -19,7 +19,7 @@ type Ball = {
 
 const WIDTH = 720;
 const HEIGHT = 840;
-const PALETTE = ['#b95e55', '#d9b776', '#7d9e92', '#e0cec0', '#a6b4c8', '#c48f81'];
+const PALETTE = ['#b95e55', '#d9b776', '#7d9e92', '#e0cec0'];
 const WINNER_X = [278, 360, 442];
 
 function hash(value: string) {
@@ -155,8 +155,6 @@ function drawScene(context: CanvasRenderingContext2D, balls: Ball[], elapsed: nu
   for (const peg of PEGS) {
     context.beginPath(); context.arc(peg.x, peg.y, 2.3, 0, Math.PI * 2);
     context.fillStyle = '#c5ad79'; context.fill();
-    context.beginPath(); context.arc(peg.x, peg.y, 5.5, 0, Math.PI * 2);
-    context.strokeStyle = 'rgba(210,192,151,.08)'; context.stroke();
   }
 
   context.save(); context.translate(360, 96);
@@ -165,12 +163,10 @@ function drawScene(context: CanvasRenderingContext2D, balls: Ball[], elapsed: nu
   context.strokeStyle = 'rgba(218,194,146,.5)'; context.lineWidth = 1.3;
   context.beginPath(); context.moveTo(154, 708); context.quadraticCurveTo(180, 758, 230, 766);
   context.moveTo(566, 708); context.quadraticCurveTo(540, 758, 490, 766); context.stroke();
-  WINNER_X.forEach((x, index) => {
+  WINNER_X.forEach(x => {
     context.beginPath(); context.ellipse(x, 777, 31, 8, 0, 0, Math.PI * 2);
     context.fillStyle = 'rgba(206,178,117,.1)'; context.fill();
     context.strokeStyle = 'rgba(218,194,146,.45)'; context.stroke();
-    context.font = '11px system-ui, sans-serif'; context.fillStyle = 'rgba(229,211,176,.55)';
-    context.textAlign = 'center'; context.fillText(String(index + 1).padStart(2, '0'), x, 811);
   });
 
   balls.forEach((ball, index) => {
@@ -178,12 +174,6 @@ function drawScene(context: CanvasRenderingContext2D, balls: Ball[], elapsed: nu
     if (finishedLoser) return;
     const opacity = ball.arrived && ball.winner >= 0 ? 1 : scene === 'finished' && ball.winner < 0 ? 0 : 1;
     context.save(); context.globalAlpha = opacity;
-    if (scene === 'running' && elapsed > ball.delay) {
-      ball.trail.forEach((point, trailIndex) => {
-        context.beginPath(); context.arc(point.x, point.y, 1.6, 0, Math.PI * 2);
-        context.fillStyle = `rgba(224,200,151,${(trailIndex / Math.max(1, ball.trail.length)) * 0.14})`; context.fill();
-      });
-    }
     context.translate(ball.x, ball.y);
     context.rotate(ball.rotation);
     if (scene === 'ready') {
@@ -328,61 +318,48 @@ export default function Pinball({ entrants, winners, onComplete, autoStart = fal
   const invalid = count === 0 || results.length === 0;
 
   return (
-    <section className="kcc-pinball" aria-label="트리 장식 럭키드로우">
-      <div className="kcc-pinball-heading">
-        <span className="kcc-pinball-kicker">A LITTLE CHRISTMAS LUCK</span>
-        <h2>행운이 내려오는 밤</h2>
-        <p>{count}명의 마음, 장식은 하나씩.</p>
-      </div>
+    <section className="kcc-pinball" data-scene={scene} aria-label="트리 장식 럭키드로우">
+      <p className="kcc-pinball-meta"><span>참여 {count}명</span><span>1인 1개</span><span>2등 3명</span></p>
       <div className="kcc-pinball-field">
         <canvas ref={canvasRef} aria-label={`${count}명의 참여자를 장식 하나씩으로 표현한 트리 핀볼. ${scene === 'finished' ? '추첨 결과는 아래에 표시됩니다.' : '서버에 저장된 추첨 결과를 애니메이션으로 보여줍니다.'}`} role="img" />
-        <span className="kcc-pinball-count">{count}명 참여<span>1인 1개</span></span>
+      </div>
+      <div className="kcc-pinball-outcome">
         {scene === 'ready' && <div className="kcc-pinball-start">
-          <button type="button" onClick={start} disabled={invalid}>{invalid ? '추첨할 참여자를 기다리고 있어요' : reducedMotion ? '당첨자 확인하기' : '행운의 장식 떨어뜨리기'}<span aria-hidden="true">↘</span></button>
-          <p>편지를 여러 장 써도 추첨 기회는 같아요.</p>
+          <button type="button" onClick={start} disabled={invalid}>{invalid ? '참여자를 기다리고 있어요' : reducedMotion ? '당첨자 확인하기' : '행운의 장식 떨어뜨리기'}<span aria-hidden="true">↘</span></button>
+          <p>편지를 여러 장 써도 추첨 기회는 같아요</p>
         </div>}
-        {scene === 'running' && <div className="kcc-pinball-running" aria-hidden="true"><span />{elapsed < 3 ? '트리의 장식이 깨어나고 있어요' : elapsed < 8 ? '오늘의 행운은 누구에게 닿을까요' : '세 개의 행운이 도착하고 있어요'}</div>}
+        {scene === 'running' && <p className="kcc-pinball-running" aria-hidden="true">{elapsed < 3 ? '트리의 장식이 깨어나고 있어요' : elapsed < 8 ? '오늘의 행운은 누구에게 닿을까요' : '세 개의 행운이 도착하고 있어요'}</p>}
+        {scene === 'finished' && <div className="kcc-pinball-winners" aria-label="2등 당첨자">
+          {results.map(ticket => <div className="kcc-pinball-winner" key={ticket.id}>
+            <span className="kcc-pinball-place">2등</span><strong>{ticket.nickname}</strong>
+          </div>)}
+        </div>}
       </div>
       <div className="kcc-pinball-live" role="status" aria-live="polite">
         {scene === 'running' ? '참여자마다 장식 하나가 트리 아래로 내려오고 있습니다.' : scene === 'finished' ? `당첨을 축하합니다. ${results.map(ticket => ticket.nickname).join(', ')}` : ''}
       </div>
-      {scene === 'finished' && <div className="kcc-pinball-results">
-        <div className="kcc-pinball-result-title"><span />오늘의 행운을 받은 세 사람<span /></div>
-        <div className="kcc-pinball-winners">{results.map((ticket, index) => <div className="kcc-pinball-winner" key={ticket.id} style={{ animationDelay: `${index * 140}ms` }}>
-          <span className="kcc-pinball-place">2등</span><strong>{ticket.nickname}</strong><span className="kcc-pinball-congratulations">당첨을 축하해요</span>
-        </div>)}</div>
-      </div>}
       <style>{`
-        .kcc-pinball {width:100%;max-width:760px;margin:0 auto;color:#eee6d7;font-family:inherit;position:relative;isolation:isolate}
+        .kcc-pinball {width:100%;max-width:660px;margin:0 auto;color:#eee6d7;font-family:inherit;position:relative;isolation:isolate}
         .kcc-pinball * {box-sizing:border-box}
-        .kcc-pinball-heading {text-align:center;padding:20px 20px 0}
-        .kcc-pinball-kicker {font-size:9px;letter-spacing:.2em;color:#bdab89}
-        .kcc-pinball-heading h2 {font-family:Georgia,'Noto Serif KR',serif;font-size:clamp(24px,4vw,38px);font-weight:400;letter-spacing:-.045em;margin:13px 0 8px;line-height:1.25;color:#f2e8d3}
-        .kcc-pinball-heading p {font-size:13px;color:#b6b8ae;margin:0;line-height:1.7}
-        .kcc-pinball-field {position:relative;margin:-20px auto -30px;width:100%;max-width:660px}
-        .kcc-pinball-field canvas {width:100%;height:auto;aspect-ratio:720/840;display:block}
-        .kcc-pinball-count {position:absolute;top:16%;left:8%;font-size:11px;line-height:1.7;color:#d8c7a5;font-variant-numeric:tabular-nums}
-        .kcc-pinball-count>span {display:block;color:#838f88;font-size:10px}
-        .kcc-pinball-start {position:absolute;inset:auto 16px 6%;text-align:center;padding:20px 0 0;background:linear-gradient(transparent,rgba(11,29,30,.96) 35%);border-radius:0 0 20px 20px}
-        .kcc-pinball-start button {display:inline-flex;align-items:center;justify-content:space-between;gap:32px;border:1px solid #ccb37f;border-radius:6px;background:#d5bc8c;color:#162b29;padding:16px 23px;font-family:inherit;font-size:14px;font-weight:600;cursor:pointer;box-shadow:0 8px 24px #07131640;transition:background .2s}
+        .kcc-pinball-meta {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:0;margin:0;padding:0 0 4px;font-size:12px;font-weight:400;line-height:1.6;color:#b8b9ae;font-variant-numeric:tabular-nums;letter-spacing:0}
+        .kcc-pinball-meta>span+span:before {content:'·';padding:0 12px;color:#7e8c86}
+        .kcc-pinball-field {position:relative;margin:0 auto;width:100%;height:clamp(240px,44svh,416px);display:flex;align-items:center;justify-content:center}
+        .kcc-pinball-field canvas {display:block;width:auto;height:100%;max-width:100%;object-fit:contain;aspect-ratio:720/840}
+        .kcc-pinball-outcome {min-height:100px;border-top:1px solid #bfa87836;padding:16px 0 0;display:flex;align-items:flex-start;justify-content:center}
+        .kcc-pinball-start {text-align:center;width:100%}
+        .kcc-pinball-start button {display:inline-flex;align-items:center;justify-content:center;gap:20px;min-height:44px;max-width:100%;border:1px solid #ccb37f;border-radius:8px;background:#d5bc8c;color:#162b29;padding:12px 20px;font-family:inherit;font-size:14px;line-height:1.4;font-weight:600;cursor:pointer;transition:background .18s cubic-bezier(.22,1,.36,1)}
         .kcc-pinball-start button:hover {background:#e3cd9f}
-        .kcc-pinball-start button:focus-visible {outline:2px solid #f4e9cc;outline-offset:5px}
+        .kcc-pinball-start button:focus-visible {outline:2px solid #f4e9cc;outline-offset:4px}
         .kcc-pinball-start button:disabled {opacity:.55;cursor:default}
-        .kcc-pinball-start p {font-size:11px;color:#a8b1a7;margin:12px 0 0;line-height:1.6}
-        .kcc-pinball-running {position:absolute;left:0;right:0;bottom:1%;text-align:center;color:#c9c4b5;font-size:12px;line-height:1.7}
-        .kcc-pinball-running>span {display:inline-block;width:4px;height:4px;border-radius:50%;background:#ddc18a;vertical-align:middle;margin-right:9px}
+        .kcc-pinball-start p {font-size:12px;color:#a8b1a7;margin:8px 0 0;line-height:1.6}
+        .kcc-pinball-running {align-self:center;margin:0 0 16px;text-align:center;color:#c9c4b5;font-size:14px;line-height:1.6}
         .kcc-pinball-live {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-        .kcc-pinball-results {position:relative;margin:0 auto;padding:8px 16px 24px;max-width:660px}
-        .kcc-pinball-result-title {display:flex;align-items:center;justify-content:center;gap:18px;font-size:12px;color:#d6c2a0;margin:0 0 22px}
-        .kcc-pinball-result-title>span {height:1px;max-width:72px;flex:1;background:#cbb98b36}
-        .kcc-pinball-winners {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-        .kcc-pinball-winner {display:flex;flex-direction:column;align-items:center;text-align:center;min-width:0;padding:22px 10px 20px;border:1px solid #bfa87836;background:#18332d91;border-radius:9px;animation:kccPinballArrival .6s both}
-        .kcc-pinball-place {font-size:10px;color:#bda77e;letter-spacing:.06em;margin-bottom:10px}
-        .kcc-pinball-winner strong {display:block;max-width:100%;overflow-wrap:anywhere;font-size:clamp(14px,2.6vw,21px);font-weight:500;letter-spacing:-.04em;color:#f1e7d1;line-height:1.5}
-        .kcc-pinball-congratulations {font-size:10px;color:#9fae9e;margin-top:9px;line-height:1.6}
-        @keyframes kccPinballArrival {from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
-        @media(max-width:480px){.kcc-pinball-heading{padding-top:12px}.kcc-pinball-field{margin-top:-8px;margin-bottom:-15px}.kcc-pinball-count{left:5%;font-size:10px}.kcc-pinball-start{bottom:4%}.kcc-pinball-start button{font-size:12px;padding:14px 18px;gap:22px}.kcc-pinball-start p{font-size:10px}.kcc-pinball-results{padding:18px 8px}.kcc-pinball-winners{gap:7px}.kcc-pinball-winner{padding:17px 5px}.kcc-pinball-congratulations{font-size:9px}.kcc-pinball-running{font-size:10px;bottom:0}}
-        @media(prefers-reduced-motion:reduce){.kcc-pinball-winner{animation:none}.kcc-pinball-start button{transition:none}}
+        .kcc-pinball-winners {display:grid;width:100%;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding:0 0 12px}
+        .kcc-pinball-winner {display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;min-width:0;padding:0 4px}
+        .kcc-pinball-place {font-size:12px;font-weight:400;color:#bda77e;line-height:1.6;letter-spacing:0}
+        .kcc-pinball-winner strong {display:block;max-width:100%;overflow-wrap:anywhere;word-break:keep-all;font-size:18px;font-weight:500;letter-spacing:-.02em;color:#f1e7d1;line-height:1.4}
+        @media(max-width:480px){.kcc-pinball-meta>span+span:before{padding:0 8px}.kcc-pinball-winners{gap:8px}.kcc-pinball-start button{padding:12px 16px;gap:16px}}
+        @media(prefers-reduced-motion:reduce){.kcc-pinball-start button{transition:none}}
       `}</style>
     </section>
   );

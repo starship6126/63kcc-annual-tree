@@ -123,7 +123,7 @@ export default function AdminPage() {
     <Link href="/" className="back-link"><ArrowLeft size={17} /> 트리로 돌아가기</Link>
     <section className="glass-panel admin-card">
       <KeyRound size={26} className="gold-icon" />
-      <p className="eyebrow">파티 운영</p><h1 className="section-title">오늘의 밤을 준비해요.</h1>
+      <p className="eyebrow">파티 운영</p><h1 className="section-title">파티 운영실</h1>
       <p className="quiet-copy">관리자 키로 운영 화면에 들어갈 수 있어요.</p>
       <form onSubmit={login} className="form-stack">
         <label htmlFor="admin-key">관리자 키</label>
@@ -158,7 +158,7 @@ export default function AdminPage() {
       </section>
       <section className="glass-panel admin-card">
         <Trophy className="gold-icon" size={24} /><h2>럭키드로우</h2><p className="quiet-copy">편지를 쓴 사람마다 장식 하나가 참여해요. 2등 당첨자 3명을 중복 없이 뽑아요.</p>
-        {event.draw ? <><div className="winner-names">{event.draw.winners.map(winner => <span key={winner.id}>{winner.nickname}</span>)}</div><Link href="/stage?draw=1" className="btn btn-primary" target="_blank">추첨 장면 재생<ArrowUpRight size={16} /></Link></> : <button className="btn btn-primary" disabled={Boolean(busy) || event.phase !== 'revealed' || event.stats.eligible < 3} onClick={() => void draw()}>{busy === 'draw' ? '추첨하고 있어요…' : '당첨자 3명 뽑기'}<Trophy size={16} /></button>}
+        {event.draw ? <><div className="winner-names">{event.draw.winners.map(winner => <span key={winner.id}>{winner.nickname}</span>)}</div><Link href="/stage?draw=1" className="btn btn-primary" target="_blank">추첨 장면 재생<ArrowUpRight size={16} /></Link></> : <button className="btn btn-primary" disabled={Boolean(busy) || event.phase !== 'revealed' || event.stats.eligible < 3} onClick={() => void draw()}>{busy === 'draw' ? '추첨하고 있어요…' : '2등 당첨자 3명 뽑기'}<Trophy size={16} /></button>}
         <p className="small-copy">결과는 한 번 저장되며, 장면을 다시 재생해도 당첨자는 같아요.</p>
       </section>
       <section className="glass-panel admin-card"><h2>참여 닉네임</h2><p className="quiet-copy">실명과 편지 작성자의 연결정보는 표시하지 않아요.</p><div className="nickname-list">{view.participants.length ? view.participants.map(person => <span key={person.id}>{person.nickname}</span>) : <p className="small-copy">첫 참여자를 기다리고 있어요.</p>}</div></section>
