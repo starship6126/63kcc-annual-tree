@@ -1,0 +1,170 @@
+'use client';
+
+import dynamic from 'next/dynamic';
+import Link from 'next/link';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { ArrowRight, Check, ChevronRight, Gift, LockKeyhole, LogOut, Mail, PenLine, ShieldCheck, Users } from 'lucide-react';
+import type { EventView, Letter, Ornament, Participant, Person, Ticket } from '../lib/types';
+import { api } from '../components/api';
+import { Modal, OrnamentIcon, ornamentKinds, ornamentNames } from '../components/ui';
+
+const Pinball = dynamic(() => import('../components/Pinball'), { ssr: false, loading: () => <p className="loading-note">트리 아래에 행운을 준비하고 있어요.</p> });
+const demoTickets: Ticket[] = ['겨울산책', '귤한조각', '반짝이는밤', '메리메리', '따뜻한차', '초록목도리', '눈오는날', '작은별', '산타의편지', '행복한쿠키', '달빛우체부', '포근한양말'].map((nickname, i) => ({ id: `demo-${i}`, nickname, ornament: ornamentKinds[i % ornamentKinds.length] }));
+const demoWinners = [demoTickets[3], demoTickets[8], demoTickets[1]];
+type Panel = 'join' | 'compose' | 'mine' | 'inbox' | 'letter' | 'demo' | 'info' | null;
+const phaseText = { upcoming: '12월 19일에 만나요', writing: '지금 마음을 남길 수 있어요', closed: '잠시 후, 마음을 함께 열어요', revealed: '우리의 편지가 열렸어요', expired: '따뜻했던 밤을 기억하며' };
+
+function ornamentPosition(index: number, total: number) {
+  const levels = Math.max(4, Math.ceil(Math.sqrt(total * 1.2)));
+  const row = index % levels;
+  const y = 23 + (row / Math.max(1, levels - 1)) * 51;
+  const spread = 8 + (row / Math.max(1, levels - 1)) * 31;
+  const offset = ((Math.floor(index / levels) * .61803398875 + row * .381966) % 1) * 2 - 1;
+  return { left: `${50 + offset * spread}%`, top: `${y}%` };
+}
+
+export default function Home() {
+  const [event, setEvent] = useState<EventView | null>(null);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [selected, setSelected] = useState<Letter | null>(null);
+  const [editing, setEditing] = useState<Letter | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const refresh = useCallback(async () => {
+    try { setEvent(await api<EventView>('/api/event')); setError(''); }
+    catch (err) { setError(err instanceof Error ? err.message : '연결을 확인해주세요.'); }
+  }, []);
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 20000);
+    const focus = () => { void refresh(); };
+    window.addEventListener('focus', focus);
+    return () => { clearInterval(timer); window.removeEventListener('focus', focus); };
+  }, [refresh]);
+  useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 4500); return () => clearTimeout(timer); }, [notice]);
+  const open = (target: Panel) => { setEditing(null); setPanel((target === 'compose' || target === 'mine' || target === 'inbox') && !event?.me ? 'join' : target); };
+  const read = async (id: string) => {
+    if (!event?.me) { setPanel('join'); return; }
+    try { const data = await api<{ letter: Letter }>(`/api/letters/${encodeURIComponent(id)}`); setSelected(data.letter); setPanel('letter'); }
+    catch (err) { setNotice(err instanceof Error ? err.message : '아직 편지를 열 수 없어요.'); }
+  };
+  useEffect(() => {
+    if (!event?.expiresAt) return;
+    const remaining = new Date(event.expiresAt).getTime() - Date.now();
+    const expire = () => { setPanel(null); setSelected(null); setEditing(null); void refresh(); };
+    if (remaining <= 0) { if (event.phase !== 'expired') expire(); return; }
+    const timer = setTimeout(expire, Math.min(remaining, 2147483647));
+    return () => clearTimeout(timer);
+  }, [event?.expiresAt, event?.phase, refresh]);
+  useEffect(() => { if (event?.phase === 'expired') { setPanel(null); setSelected(null); setEditing(null); } }, [event?.phase]);
+  const phase = event?.phase || 'upcoming';
+  return <main className="home-page">
+    <a href="#main-content" className="skip-link">본문으로 건너뛰기</a>
+    <header className="site-header">
+      <Link href="/" className="brand" aria-label="KCC 편지 트리 홈"><span className="brand-mark">K</span><span>KCC <span className="brand-year">63rd</span></span></Link>
+      <nav className="header-nav" aria-label="편지 메뉴">
+        <button onClick={() => open('mine')}><Mail size={16} /><span>내 편지</span></button>
+        <button onClick={() => open('inbox')}><LockKeyhole size={16} /><span>받은 편지</span></button>
+        <button onClick={() => setPanel('demo')} className="draw-nav"><Gift size={16} /><span>럭키드로우</span></button>
+      </nav>
+      <button className="header-join" onClick={() => { if (event?.me) { void api('/api/auth', { method: 'DELETE' }).then(() => { void refresh(); setNotice('다음에 또 만나요.'); }).catch(err => setNotice(err.message)); } else setPanel('join'); }}>{event?.me ? <><span>{event.me.nickname}</span><LogOut size={14} /></> : <>참여하기<ArrowRight size={15} /></>}</button>
+    </header>
+
+    <section className="winter-scene" id="main-content" aria-labelledby="event-title">
+      <div className="scene-art" aria-hidden="true"><img src="/winter-tree.webp" alt="" fetchPriority="high" /></div>
+      <div className="scene-shade" aria-hidden="true" />
+      <div className="hero-heading">
+        <div className="event-date"><span className="fine-line" />2026. 12. 19 · SAT<span className="fine-line" /></div>
+        <p className="event-host">63대 KCC 본부 애뉴얼파티</p>
+        <h1 id="event-title">마음을 걸어두는 밤</h1>
+        <p className="hero-description">올 한 해의 고마움을, 이 트리에 남겨주세요.</p>
+      </div>
+      <div className="tree-interaction" aria-label="편지 트리">
+        {event?.ornaments.map((ornament, index) => <button key={ornament.id} className="tree-ornament" style={ornamentPosition(index, event.ornaments.length)} onClick={() => { void read(ornament.id); }} aria-label={`${ornamentNames[ornament.ornament]} 편지 열기`}><OrnamentIcon kind={ornament.ornament} /></button>)}
+        {!event?.ornaments.length && <div className="empty-tree-note"><span className="note-thread" /><PenLine size={15} /><span>첫 번째 마음을<br />기다리고 있어요</span></div>}
+      </div>
+      <div className="scene-side scene-side-left"><span>ONE TREE,</span><span>MANY HEARTS.</span><div className="side-stroke" /><p>우리의 한 해가<br />한 그루의 추억으로.</p></div>
+      <div className="scene-side scene-side-right"><span className="side-date">12<span>/</span>19</span><span>편지 쓰는 시간</span><p>19:00 — 22:00</p><button onClick={() => setPanel('info')}>행사 안내<ChevronRight size={14} /></button></div>
+      <div className="hero-bottom">
+        <div className={`phase-pill ${phase === 'writing' || phase === 'revealed' ? 'phase-live' : ''}`}><span />{phaseText[phase]}</div>
+        <div className="heart-count">{event ? <><strong>{event.stats.letters}</strong>개의 마음이 트리에 모였어요</> : '한 그루에 모이는 우리의 마음'}</div>
+        <button className="write-button" onClick={() => open('compose')} disabled={phase === 'expired'}><PenLine size={18} />{phase === 'expired' ? '편지함이 닫혔어요' : '편지 남기기'}<ArrowRight size={18} /></button>
+        <p className="reveal-note"><LockKeyhole size={12} />편지는 22:00 이후, 다 함께 열어봐요.</p>
+        {error ? <p className="connection-note" role="status">{error}<button onClick={() => { void refresh(); }}>다시 연결</button></p> : null}
+      </div>
+      <span className="corner-spark corner-spark-one" aria-hidden="true">✧</span><span className="corner-spark corner-spark-two" aria-hidden="true">✧</span>
+    </section>
+
+    <footer className="site-footer"><span>함께여서 더 따뜻했던, 우리의 2026.</span><div><button onClick={() => setPanel('info')}>이용 안내</button><Link href="/stage">행사장 화면</Link>{event?.isAdmin ? <Link href="/admin">운영</Link> : null}<span>KCC 63</span></div></footer>
+    {notice ? <div className="toast" role="status">{notice}</div> : null}
+    {panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={async () => { await refresh(); setPanel(null); setNotice('우리의 트리에 오신 걸 환영해요.'); }} /> : null}
+    {panel === 'compose' ? <ComposeModal editing={editing} canWrite={phase === 'writing'} onClose={() => setPanel(null)} onSuccess={async () => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : '트리에 마음 하나를 걸었어요.'); }} /> : null}
+    {panel === 'mine' || panel === 'inbox' ? <LettersModal mode={panel} phase={phase} onClose={() => setPanel(null)} onRead={letter => { setSelected(letter); setPanel('letter'); }} onEdit={letter => { setEditing(letter); setPanel('compose'); }} onDeleted={() => { void refresh(); }} /> : null}
+    {panel === 'letter' && selected ? <Modal title="트리에 도착한 마음" onClose={() => setPanel(null)}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '당신에게만 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p><span className="letter-signature">마음을 담아, 익명의 누군가가</span></div></Modal> : null}
+    {panel === 'demo' ? <Modal title="트리 아래, 작은 행운" onClose={() => setPanel(null)} wide><div className="demo-heading"><p>장식 하나에, 한 사람의 행운.</p><span className="demo-label">추첨 체험</span></div><p className="muted small-text">가상의 닉네임으로 미리 보는 연출이에요. 실제 추첨과 당첨 결과에는 영향을 주지 않아요.</p><Pinball entrants={demoTickets} winners={demoWinners} autoStart /></Modal> : null}
+    {panel === 'info' ? <InfoModal onClose={() => setPanel(null)} /> : null}
+  </main>;
+}
+
+function JoinModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (me: Participant) => void | Promise<void> }) {
+  const [register, setRegister] = useState(false);
+  const [code, setCode] = useState('');
+  const [realName, setRealName] = useState('');
+  const [nickname, setNickname] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError('');
+    try { const data = await api<{ me: Participant; needsRegistration?: boolean }>('/api/auth', { method: 'POST', body: JSON.stringify({ code: code.trim(), ...(register ? { realName: realName.trim(), nickname: nickname.trim() } : {}) }) }); if (data.needsRegistration) setRegister(true); else await onSuccess(data.me); }
+    catch (err) { setError(err instanceof Error ? err.message : '참여코드를 확인해주세요.'); }
+    finally { setBusy(false); }
+  }
+  return <Modal title={register ? '어떤 이름으로 함께할까요?' : '우리의 트리에 참여하기'} onClose={onClose}><p className="modal-intro">{register ? '편지는 익명으로 전해져요. 실명은 비밀편지를 받을 때만 사용해요.' : '운영진에게 받은 개인 참여코드를 입력해주세요. 같은 코드로 다시 들어올 수 있어요.'}</p><form onSubmit={submit} className="form-stack"><label className="field"><span>개인 참여코드</span><input autoFocus autoComplete="off" value={code} onChange={e => { setCode(e.target.value); setRegister(false); }} required maxLength={100} placeholder="참여코드 입력" spellCheck={false} /></label>{register ? <><label className="field"><span>실명</span><input autoFocus value={realName} onChange={e => setRealName(e.target.value)} autoComplete="name" required minLength={2} maxLength={30} placeholder="비밀편지를 받을 이름" /></label><label className="field"><span>익명 닉네임</span><input value={nickname} onChange={e => setNickname(e.target.value)} autoComplete="off" required minLength={2} maxLength={20} placeholder="추첨 때 불릴 나만의 이름" /></label><p className="small-text muted">다른 사람과 같은 닉네임은 사용할 수 없어요.</p></> : null}{error ? <p className="error-text" role="alert">{error}</p> : null}<button className="btn btn-primary full-width" disabled={busy}>{busy ? '확인하고 있어요…' : register ? '함께하기' : '참여코드 확인'}<ArrowRight size={16} /></button><p className="form-footnote"><ShieldCheck size={14} />참여정보와 편지는 공개 후 72시간 뒤 삭제돼요.</p></form></Modal>;
+}
+
+function ComposeModal({ editing, canWrite, onClose, onSuccess }: { editing: Letter | null; canWrite: boolean; onClose: () => void; onSuccess: () => void | Promise<void> }) {
+  const [body, setBody] = useState(editing?.body || '');
+  const [ornament, setOrnament] = useState<Ornament>(editing?.ornament || 'bauble');
+  const [secret, setSecret] = useState(Boolean(editing?.recipientId));
+  const [recipient, setRecipient] = useState<Person | null>(editing?.recipientId ? { id: editing.recipientId, name: editing.recipientName || '선택된 수신자' } : null);
+  const [query, setQuery] = useState('');
+  const [people, setPeople] = useState<Person[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!secret || query.trim().length < 1 || recipient) { setPeople([]); return; }
+    let ignore = false;
+    const timer = setTimeout(() => { setSearching(true); void api<{ people: Person[] }>(`/api/people?q=${encodeURIComponent(query.trim())}`).then(data => { if (!ignore) setPeople(data.people); }).catch(err => { if (!ignore) setError(err.message); }).finally(() => { if (!ignore) setSearching(false); }); }, 250);
+    return () => { ignore = true; clearTimeout(timer); };
+  }, [query, secret, recipient]);
+  async function submit(event: FormEvent) {
+    event.preventDefault(); if (!canWrite) return;
+    if (secret && !recipient) { setError('편지를 받을 사람을 선택해주세요.'); return; }
+    setBusy(true); setError('');
+    try { await api(editing ? `/api/letters/${editing.id}` : '/api/letters', { method: editing ? 'PATCH' : 'POST', body: JSON.stringify({ body: body.trim(), ornament, recipientId: secret ? recipient?.id : null }) }); await onSuccess(); }
+    catch (err) { setError(err instanceof Error ? err.message : '편지를 걸지 못했어요. 다시 시도해주세요.'); }
+    finally { setBusy(false); }
+  }
+  return <Modal title={editing ? '편지에 마음을 더하기' : '어떤 마음을 전할까요?'} onClose={onClose}><p className="modal-intro">말하지 못했던 고마움도, 작은 응원도 좋아요.</p>{!canWrite ? <div className="inline-notice"><LockKeyhole size={17} /><p>편지는 12월 19일 19:00–22:00에 남길 수 있어요.<br /><span>한국시간 기준 · 22:00 마감 전까지 수정할 수 있어요.</span></p></div> : null}<form onSubmit={submit} className="form-stack"><fieldset className="recipient-toggle"><legend className="sr-only">편지 받는 대상</legend><button type="button" aria-pressed={!secret} className={!secret ? 'selected' : ''} onClick={() => setSecret(false)}><Users size={15} />우리 모두에게</button><button type="button" aria-pressed={secret} className={secret ? 'selected' : ''} onClick={() => setSecret(true)}><LockKeyhole size={14} />한 사람에게만</button></fieldset>{secret ? <div className="recipient-search">{recipient ? <div className="selected-person"><span><Check size={15} />{recipient.name} 님에게</span><button type="button" onClick={() => { setRecipient(null); setQuery(''); }}>다시 선택</button></div> : <><label className="field"><span>받는 사람 찾기</span><input placeholder="실명으로 검색해주세요" value={query} onChange={e => { setQuery(e.target.value); setError(''); }} autoComplete="off" maxLength={30} /></label>{query.trim() ? <div className="people-results">{searching ? <p>찾고 있어요…</p> : people.length ? people.map(person => <button type="button" key={person.id} onClick={() => setRecipient(person)}>{person.name}<ChevronRight size={15} /></button>) : <p>등록된 이름이 없어요. 상대가 먼저 참여했는지 확인해주세요.</p>}</div> : null}</>}<p className="small-text muted">비밀편지도 마지막 공개 시점부터 수신자만 읽을 수 있어요.</p></div> : null}<fieldset className="ornament-picker"><legend>마음을 담을 장식</legend><div>{ornamentKinds.map(kind => <button key={kind} type="button" className={ornament === kind ? 'selected' : ''} aria-pressed={ornament === kind} aria-label={ornamentNames[kind]} onClick={() => setOrnament(kind)}><OrnamentIcon kind={kind} />{ornament === kind ? <Check size={12} className="ornament-check" /> : null}</button>)}</div></fieldset><label className="field letter-field"><span className="sr-only">편지 내용</span><textarea placeholder="올해 함께해줘서 고마워. 너에게 꼭 전하고 싶은 말은…" value={body} onChange={e => setBody(e.target.value)} required maxLength={500} rows={6} disabled={!canWrite} /><span className="character-count">{body.length} / 500</span></label><p className="form-footnote"><LockKeyhole size={13} />누가 썼는지는 표시되지 않아요.</p>{error ? <p className="error-text" role="alert">{error}</p> : null}<button className="btn btn-primary full-width" disabled={busy || !canWrite || !body.trim() || (secret && !recipient)}>{busy ? '트리에 걸고 있어요…' : editing ? '수정한 편지 저장' : '트리에 마음 걸기'}<ArrowRight size={16} /></button></form></Modal>;
+}
+
+function LettersModal({ mode, phase, onClose, onRead, onEdit, onDeleted }: { mode: 'mine' | 'inbox'; phase: EventView['phase']; onClose: () => void; onRead: (letter: Letter) => void; onEdit: (letter: Letter) => void; onDeleted: () => void }) {
+  const [letters, setLetters] = useState<Letter[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  useEffect(() => { let ignore = false; void api<{ letters: Letter[] }>(`/api/letters?mode=${mode}`).then(data => { if (!ignore) setLetters(data.letters); }).catch(err => { if (!ignore) setError(err.message); }).finally(() => { if (!ignore) setLoading(false); }); return () => { ignore = true; }; }, [mode]);
+  async function remove(id: string) {
+    setDeleting(id); setError('');
+    try { await api(`/api/letters/${id}`, { method: 'DELETE' }); setLetters(current => current.filter(letter => letter.id !== id)); setConfirm(null); onDeleted(); }
+    catch (err) { setError(err instanceof Error ? err.message : '삭제하지 못했어요.'); }
+    finally { setDeleting(null); }
+  }
+  return <Modal title={mode === 'mine' ? '내가 걸어둔 마음' : '나에게 도착한 마음'} onClose={onClose}><p className="modal-intro">{mode === 'mine' ? '여러 장을 써도 추첨 기회는 한 번. 마음은 얼마든지 남겨주세요.' : '당신에게만 전해진 비밀편지예요.'}</p>{error ? <p className="error-text" role="alert">{error}</p> : null}{loading ? <p className="empty-state">편지함을 열고 있어요.</p> : letters.length ? <div className="letter-list">{letters.map(letter => <article className="letter-item" key={letter.id}><OrnamentIcon kind={letter.ornament} /><div className="letter-item-body"><span className="small-text muted">{letter.recipientId ? <><LockKeyhole size={11} />{mode === 'mine' ? `${letter.recipientName || '한 사람'}에게` : '나에게만'}</> : '우리 모두에게'}</span><button className="letter-preview" onClick={() => onRead(letter)}>{letter.body}</button>{mode === 'mine' && phase === 'writing' ? <div className="letter-actions"><button onClick={() => onEdit(letter)}>수정</button><button onClick={() => setConfirm(letter.id)}>삭제</button>{confirm === letter.id ? <span className="delete-confirm">정말 삭제할까요?<button onClick={() => { void remove(letter.id); }} disabled={deleting === letter.id}>삭제하기</button><button onClick={() => setConfirm(null)}>취소</button></span> : null}</div> : null}</div></article>)}</div> : <div className="empty-state"><Mail size={27} /><p>{mode === 'inbox' && phase !== 'revealed' ? '아직 편지함이 잠겨 있어요.' : mode === 'mine' ? '아직 걸어둔 편지가 없어요.' : '아직 도착한 비밀편지가 없어요.'}</p><span>{mode === 'inbox' && phase !== 'revealed' ? '마지막 공개 시점에 함께 열어봐요.' : '작은 마음 하나가 따뜻한 밤을 만들어요.'}</span></div>}</Modal>;
+}
+
+function InfoModal({ onClose }: { onClose: () => void }) {
+  return <Modal title="우리의 밤을 위한 작은 안내" onClose={onClose}><div className="info-list"><div><PenLine size={19} /><p><strong>12월 19일, 19:00부터 22:00까지</strong><span>운영진에게 받은 코드로 참여하고 마음을 남겨주세요. 모든 시간은 한국시간이에요.</span></p></div><div><Mail size={19} /><p><strong>모두에게, 또는 한 사람에게</strong><span>전체편지와 비밀편지 모두 익명이에요. 비밀편지의 수신자는 실명으로 찾아요.</span></p></div><div><LockKeyhole size={19} /><p><strong>마지막에 다 함께 열어요</strong><span>22:00 마감 후 운영자가 공개하면 편지를 읽을 수 있어요. 비밀편지는 받는 사람만 읽어요.</span></p></div><div><Gift size={19} /><p><strong>한 사람, 하나의 행운</strong><span>편지를 한 장 이상 제출하면 추첨에 참여해요. 1인 1개의 장식으로 2등 3명을 뽑아요.</span></p></div><div><ShieldCheck size={19} /><p><strong>마음은 72시간 동안 머물러요</strong><span>공개 72시간 뒤 열람이 종료되고 편지와 참여정보는 삭제돼요. 부적절한 편지는 현장 운영진에게 알려주세요.</span></p></div></div><button className="btn btn-primary full-width" onClick={onClose}>알겠어요<Check size={16} /></button></Modal>;
+}

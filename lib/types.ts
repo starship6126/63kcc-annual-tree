@@ -1,0 +1,13 @@
+export type Ornament = 'bauble' | 'star' | 'heart' | 'gift' | 'bell' | 'snow';
+export type Phase = 'upcoming' | 'writing' | 'closed' | 'revealed' | 'expired';
+export interface Person { id: string; name: string }
+export interface Participant { id: string; realName: string; nickname: string }
+export interface Letter { id: string; body: string; ornament: Ornament; recipientId: string | null; recipientName?: string; createdAt: string; hidden?: boolean }
+export interface Ticket { id: string; nickname: string; ornament: Ornament }
+export interface Draw { entrants: Ticket[]; winners: Ticket[]; drawnAt: string }
+export interface EventView {
+  phase: Phase; opensAt: string; closesAt: string; revealedAt: string | null; expiresAt: string | null;
+  stats: { letters: number; participants: number; eligible: number };
+  ornaments: { id: string; ornament: Ornament }[];
+  me: Participant | null; isAdmin: boolean; draw: Draw | null;
+}

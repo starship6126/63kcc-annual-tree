@@ -1,0 +1,158 @@
+import { randomInt, randomUUID } from 'node:crypto';
+import type { Draw, EventView, Letter, Ornament, Participant, Phase, Ticket } from './types';
+
+export const OPENS_AT = '2026-12-19T19:00:00+09:00';
+export const CLOSES_AT = '2026-12-19T22:00:00+09:00';
+export const RETENTION_MS = 72 * 60 * 60 * 1000;
+export const ORNAMENTS: Ornament[] = ['bauble', 'star', 'heart', 'gift', 'bell', 'snow'];
+export interface Member extends Participant { codeHash: string; nicknameKey: string; ticketId: string }
+export interface StoredLetter extends Letter { authorId: string }
+export interface State {
+  revision: number; revealedAt: string | null; expired: boolean;
+  codes: { hash: string; claimedBy: string | null }[];
+  participants: Member[]; letters: StoredLetter[]; draw: Draw | null;
+  attempts: { key: string; count: number; until: number }[];
+}
+export class AppError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+export function initialState(): State {
+  return { revision: 0, revealedAt: null, expired: false, codes: [], participants: [], letters: [], draw: null, attempts: [] };
+}
+export function expiresAt(state: State): number | null {
+  return state.revealedAt ? Date.parse(state.revealedAt) + RETENTION_MS : null;
+}
+export function phase(state: State, now = Date.now()): Phase {
+  const expires = expiresAt(state);
+  if (state.expired || (expires !== null && now >= expires)) return 'expired';
+  if (state.revealedAt) return 'revealed';
+  if (now >= Date.parse(CLOSES_AT)) return 'closed';
+  if (now >= Date.parse(OPENS_AT)) return 'writing';
+  return 'upcoming';
+}
+export function purgeExpired(state: State, now = Date.now()): boolean {
+  if (state.expired || phase(state, now) !== 'expired') return false;
+  state.participants = []; state.codes = []; state.letters = []; state.draw = null; state.attempts = []; state.expired = true;
+  return true;
+}
+export function assertAlive(state: State, now = Date.now()) {
+  if (phase(state, now) === 'expired') throw new AppError(410, '편지 열람 기간이 끝났어요. 참여정보와 편지는 삭제되었습니다.');
+}
+export function assertWriting(state: State, now = Date.now()) {
+  if (phase(state, now) !== 'writing') throw new AppError(403, '편지는 12월 19일 19:00부터 22:00까지 작성할 수 있어요.');
+}
+export function normalText(value: unknown, name: string, min: number, max: number): string {
+  if (typeof value !== 'string') throw new AppError(400, `${name}을 입력해주세요.`);
+  const text = value.normalize('NFKC').trim();
+  if (text.length < min || text.length > max || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text))
+    throw new AppError(400, `${name}은 ${min}~${max}자로 입력해주세요.`);
+  return text;
+}
+export function register(state: State, codeHash: string, input: { realName?: unknown; nickname?: unknown }, now = Date.now()) {
+  assertAlive(state, now);
+  const code = state.codes.find(c => c.hash === codeHash);
+  if (!code) throw new AppError(401, '참여코드를 다시 확인해주세요.');
+  const existing = state.participants.find(p => p.id === code.claimedBy);
+  if (existing) return existing;
+  if (!input.realName || !input.nickname) return null;
+  const realName = normalText(input.realName, '실명', 2, 30);
+  const nickname = normalText(input.nickname, '닉네임', 2, 20);
+  const nicknameKey = nickname.toLocaleLowerCase('ko-KR').replace(/\s+/g, ' ');
+  if (state.participants.some(p => p.nicknameKey === nicknameKey)) throw new AppError(409, '이미 사용 중인 닉네임이에요. 다른 닉네임을 골라주세요.');
+  const member: Member = { id: randomUUID(), ticketId: randomUUID(), realName, nickname, nicknameKey, codeHash };
+  code.claimedBy = member.id; state.participants.push(member);
+  return member;
+}
+export function memberFor(state: State, id: string | null): Member {
+  const p = state.participants.find(p => p.id === id);
+  if (!p) throw new AppError(401, '참여코드로 먼저 입장해주세요.');
+  return p;
+}
+export function safeMember(member: Member | undefined | null): Participant | null {
+  return member ? { id: member.id, realName: member.realName, nickname: member.nickname } : null;
+}
+export function letterInput(state: State, input: Record<string, unknown>) {
+  const body = normalText(input.body, '편지', 1, 500);
+  if (!ORNAMENTS.includes(input.ornament as Ornament)) throw new AppError(400, '트리 장식을 선택해주세요.');
+  const recipientId = input.recipientId === null || input.recipientId === undefined ? null : input.recipientId;
+  if (recipientId !== null && (typeof recipientId !== 'string' || !state.participants.some(p => p.id === recipientId))) throw new AppError(400, '받는 사람을 다시 선택해주세요.');
+  return { body, ornament: input.ornament as Ornament, recipientId: recipientId as string | null };
+}
+export function saveLetter(state: State, memberId: string, input: Record<string, unknown>, id?: string, now = Date.now()): StoredLetter {
+  assertWriting(state, now); memberFor(state, memberId);
+  const fields = letterInput(state, input);
+  if (id) {
+    const old = state.letters.find(l => l.id === id && l.authorId === memberId);
+    if (!old) throw new AppError(404, '편지를 찾을 수 없어요.');
+    if (old.hidden) throw new AppError(403, '운영자가 숨긴 편지는 수정할 수 없어요.');
+    Object.assign(old, fields); return old;
+  }
+  const letter: StoredLetter = { id: randomUUID(), authorId: memberId, ...fields, createdAt: new Date(now).toISOString(), hidden: false };
+  state.letters.push(letter); return letter;
+}
+export function removeLetter(state: State, memberId: string, id: string, now = Date.now()) {
+  assertWriting(state, now); memberFor(state, memberId);
+  const index = state.letters.findIndex(l => l.id === id && l.authorId === memberId);
+  if (index < 0) throw new AppError(404, '편지를 찾을 수 없어요.');
+  state.letters.splice(index, 1);
+}
+export function safeLetter(letter: StoredLetter, state: State, owner: boolean): Letter {
+  const value: Letter = { id: letter.id, body: letter.body, ornament: letter.ornament, recipientId: letter.recipientId ? 'private' : null, createdAt: letter.createdAt };
+  if (owner) { value.recipientId = letter.recipientId; value.recipientName = state.participants.find(p => p.id === letter.recipientId)?.realName; value.hidden = letter.hidden; }
+  return value;
+}
+export function getLetter(state: State, memberId: string, id: string, now = Date.now()): Letter {
+  assertAlive(state, now); memberFor(state, memberId);
+  const letter = state.letters.find(l => l.id === id);
+  if (!letter || letter.hidden) throw new AppError(404, '편지를 찾을 수 없어요.');
+  const own = letter.authorId === memberId;
+  if (!own && (phase(state, now) !== 'revealed' || (letter.recipientId !== null && letter.recipientId !== memberId))) throw new AppError(403, '이 편지는 아직 읽을 수 없어요.');
+  return safeLetter(letter, state, own);
+}
+export function listLetters(state: State, memberId: string, mode: string, now = Date.now()): Letter[] {
+  assertAlive(state, now); memberFor(state, memberId);
+  if (!['mine', 'inbox', 'public'].includes(mode)) throw new AppError(400, '잘못된 편지함이에요.');
+  if (mode !== 'mine' && phase(state, now) !== 'revealed') return [];
+  return state.letters.filter(l => mode === 'mine' ? l.authorId === memberId : !l.hidden && (mode === 'public' ? l.recipientId === null : l.recipientId === memberId))
+    .map(l => safeLetter(l, state, mode === 'mine')).reverse();
+}
+export function eligibleTickets(state: State): Ticket[] {
+  const firstLetter = new Map<string, StoredLetter>();
+  for (const l of state.letters) if (!l.hidden && !firstLetter.has(l.authorId)) firstLetter.set(l.authorId, l);
+  return state.participants.filter(p => firstLetter.has(p.id)).map(p => ({ id: p.ticketId, nickname: p.nickname, ornament: firstLetter.get(p.id)!.ornament }));
+}
+export function reveal(state: State, now = Date.now()) {
+  assertAlive(state, now);
+  if (now < Date.parse(CLOSES_AT)) throw new AppError(403, '22시 작성 마감 후 공개할 수 있어요.');
+  if (!state.revealedAt) state.revealedAt = new Date(now).toISOString();
+  return { revealedAt: state.revealedAt, expiresAt: new Date(expiresAt(state)!).toISOString() };
+}
+export function drawWinners(state: State, now = Date.now()): Draw {
+  assertAlive(state, now);
+  if (phase(state, now) !== 'revealed') throw new AppError(403, '편지를 공개한 뒤 추첨할 수 있어요.');
+  if (state.draw) return state.draw;
+  const entrants = eligibleTickets(state);
+  if (entrants.length < 3) throw new AppError(400, '편지를 쓴 참여자가 3명 이상이어야 추첨할 수 있어요.');
+  const shuffled = [...entrants];
+  for (let i = shuffled.length - 1; i > 0; i--) { const j = randomInt(i + 1); [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]; }
+  state.draw = { entrants, winners: shuffled.slice(0, 3), drawnAt: new Date(now).toISOString() };
+  return state.draw;
+}
+export function eventView(state: State, memberId: string | null, isAdmin: boolean, now = Date.now()): EventView {
+  const currentPhase = phase(state, now);
+  const alive = currentPhase !== 'expired';
+  const letters = alive ? state.letters.filter(l => !l.hidden) : [];
+  const expiration = expiresAt(state);
+  return { phase: currentPhase, opensAt: OPENS_AT, closesAt: CLOSES_AT, revealedAt: state.revealedAt,
+    expiresAt: expiration ? new Date(expiration).toISOString() : null,
+    stats: { letters: letters.length, participants: alive ? state.participants.length : 0, eligible: alive ? eligibleTickets(state).length : 0 },
+    ornaments: letters.map(l => ({ id: l.id, ornament: l.ornament })),
+    me: alive ? safeMember(state.participants.find(p => p.id === memberId)) : null, isAdmin, draw: alive ? state.draw : null };
+}
+export function throttle(state: State, key: string, now = Date.now()): boolean {
+  state.attempts = state.attempts.filter(x => x.until > now);
+  let record = state.attempts.find(x => x.key === key);
+  if (!record) { record = { key, count: 0, until: now + 15 * 60 * 1000 }; state.attempts.push(record); }
+  record.count++;
+  return record.count <= 10;
+}

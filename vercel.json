@@ -1,0 +1,1 @@
+{"regions":["icn1"],"crons":[{"path":"/api/cron/cleanup","schedule":"0 15 * * *"}]}
