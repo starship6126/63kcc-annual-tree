@@ -1,4 +1,6 @@
-# 63대 KCC 본부 애뉴얼파티
+# 63kcc-annual-tree
+
+**63대 KCC 본부 애뉴얼파티**
 
 서울 밤 풍경의 한 그루 트리에 전체편지와 비밀편지를 남기는 행사 웹사이트. Next.js 16 / React 19 / TypeScript, Vercel Functions, private Vercel Blob, Vercel Workflow를 사용한다.
 
