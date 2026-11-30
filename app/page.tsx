@@ -4,14 +4,13 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, Check, ChevronRight, Gift, LockKeyhole, LogOut, Mail, PenLine, ShieldCheck, Users } from 'lucide-react';
-import type { EventView, Letter, Ornament, Participant, Person, Ticket } from '../lib/types';
+import type { EventView, Letter, Ornament, Participant, Person } from '../lib/types';
 import { api } from '../components/api';
+import { demoTickets, demoWinners } from '../components/demo-draw';
 import { ornamentPosition } from '../lib/ornament-layout';
 import { Modal, OrnamentIcon, ornamentKinds, ornamentNames } from '../components/ui';
 
 const Pinball = dynamic(() => import('../components/Pinball'), { ssr: false, loading: () => <p className="loading-note">트리 아래에 행운을 준비하고 있어요.</p> });
-const demoTickets: Ticket[] = ['겨울산책', '귤한조각', '반짝이는밤', '메리메리', '따뜻한차', '초록목도리', '눈오는날', '작은별', '산타의편지', '행복한쿠키', '달빛우체부', '포근한양말'].map((nickname, i) => ({ id: `demo-${i}`, nickname, ornament: ornamentKinds[i % ornamentKinds.length] }));
-const demoWinners = [demoTickets[3], demoTickets[8], demoTickets[1]];
 type Panel = 'join' | 'compose' | 'mine' | 'inbox' | 'letter' | 'demo' | 'info' | null;
 const phaseText = { upcoming: '12월 19일에 만나요', writing: '지금 마음을 남길 수 있어요', closed: '잠시 후, 마음을 함께 열어요', revealed: '우리의 편지가 열렸어요', expired: '따뜻했던 밤을 기억하며' };
 
@@ -112,7 +111,7 @@ export default function Home() {
 
     </section>
 
-    <footer className="site-footer"><span>함께여서 더 따뜻했던 우리의 2026</span><div><button onClick={() => setPanel('info')}>이용 안내</button><Link href="/stage">행사장 화면</Link>{event?.isAdmin ? <Link href="/admin">운영</Link> : null}<span>KCC 63</span></div></footer>
+    <footer className="site-footer"><span>함께여서 더 따뜻했던 우리의 2026</span><div><button onClick={() => setPanel('info')}>이용 안내</button><Link href="/stage">TV·행사장 화면</Link>{event?.isAdmin ? <Link href="/admin">운영</Link> : null}<span>KCC 63</span></div></footer>
     {notice ? <div className="toast" role="status">{notice}</div> : null}
     {panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={async () => { await refresh(); setPanel(null); setNotice('우리의 트리에 오신 걸 환영해요.'); }} /> : null}
     {panel === 'compose' ? <ComposeModal editing={editing} canWrite={phase === 'writing'} onClose={() => setPanel(null)} onSuccess={async () => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : '트리에 마음 하나를 걸었어요.'); }} /> : null}

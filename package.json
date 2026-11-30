@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start --hostname 0.0.0.0",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --coverage"
+    "test": "vitest run --coverage",
+    "qr:generate": "node scripts/generate-join-qr.mjs"
   },
   "dependencies": {
     "@vercel/blob": "latest",
@@ -22,6 +23,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitest/coverage-v8": "latest",
+    "qrcode": "^1.5.4",
     "typescript": "^5.9.0",
     "vitest": "latest"
   }

@@ -8,6 +8,7 @@ interface PinballProps {
   winners: Ticket[];
   onComplete?: () => void;
   autoStart?: boolean;
+  presentation?: boolean;
 }
 
 type Scene = 'ready' | 'running' | 'finished';
@@ -232,7 +233,7 @@ function stepBall(ball: Ball, dt: number, elapsed: number) {
   if (ball.trail.length > 6) ball.trail.shift();
 }
 
-export default function Pinball({ entrants, winners, onComplete, autoStart = false }: PinballProps) {
+export default function Pinball({ entrants, winners, onComplete, autoStart = false, presentation = false }: PinballProps) {
   const signature = JSON.stringify([entrants, winners]);
   const snapshots = useMemo(() => {
     const entrantsOnce = unique(entrants);
@@ -318,12 +319,13 @@ export default function Pinball({ entrants, winners, onComplete, autoStart = fal
   const invalid = count === 0 || results.length === 0;
 
   return (
-    <section className="kcc-pinball" data-scene={scene} aria-label="트리 장식 럭키드로우">
+    <section className="kcc-pinball" data-scene={scene} data-presentation={presentation ? 'true' : undefined} aria-label="트리 장식 럭키드로우">
+      <div className="kcc-pinball-layout">
       <p className="kcc-pinball-meta"><span>참여 {count}명</span><span>1인 1개</span><span>2등 3명</span></p>
       <div className="kcc-pinball-field">
         <canvas ref={canvasRef} aria-label={`${count}명의 참여자를 장식 하나씩으로 표현한 트리 핀볼. ${scene === 'finished' ? '추첨 결과는 아래에 표시됩니다.' : '서버에 저장된 추첨 결과를 애니메이션으로 보여줍니다.'}`} role="img" />
       </div>
-      <div className="kcc-pinball-outcome">
+      <div className="kcc-pinball-outcome" tabIndex={presentation ? 0 : undefined} role={presentation ? 'region' : undefined} aria-label={presentation ? '추첨 진행과 결과' : undefined}>
         {scene === 'ready' && <div className="kcc-pinball-start">
           <button type="button" onClick={start} disabled={invalid}>{invalid ? '참여자를 기다리고 있어요' : reducedMotion ? '당첨자 확인하기' : '행운의 장식 떨어뜨리기'}<span aria-hidden="true">↘</span></button>
           <p>편지를 여러 장 써도 추첨 기회는 같아요</p>
@@ -335,12 +337,14 @@ export default function Pinball({ entrants, winners, onComplete, autoStart = fal
           </div>)}
         </div>}
       </div>
+      </div>
       <div className="kcc-pinball-live" role="status" aria-live="polite">
         {scene === 'running' ? '참여자마다 장식 하나가 트리 아래로 내려오고 있습니다.' : scene === 'finished' ? `당첨을 축하합니다. ${results.map(ticket => ticket.nickname).join(', ')}` : ''}
       </div>
       <style>{`
         .kcc-pinball {width:100%;max-width:660px;margin:0 auto;color:#eee6d7;font-family:inherit;position:relative;isolation:isolate}
         .kcc-pinball * {box-sizing:border-box}
+        .kcc-pinball-layout {display:contents}
         .kcc-pinball-meta {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:0;margin:0;padding:0 0 4px;font-size:12px;font-weight:400;line-height:1.6;color:#b8b9ae;font-variant-numeric:tabular-nums;letter-spacing:0}
         .kcc-pinball-meta>span+span:before {content:'·';padding:0 12px;color:#7e8c86}
         .kcc-pinball-field {position:relative;margin:0 auto;width:100%;height:clamp(240px,44svh,416px);display:flex;align-items:center;justify-content:center}
@@ -359,6 +363,33 @@ export default function Pinball({ entrants, winners, onComplete, autoStart = fal
         .kcc-pinball-place {font-size:12px;font-weight:400;color:#bda77e;line-height:1.6;letter-spacing:0}
         .kcc-pinball-winner strong {display:block;max-width:100%;overflow-wrap:anywhere;word-break:keep-all;font-size:18px;font-weight:500;letter-spacing:-.02em;color:#f1e7d1;line-height:1.4}
         @media(max-width:480px){.kcc-pinball-meta>span+span:before{padding:0 8px}.kcc-pinball-winners{gap:8px}.kcc-pinball-start button{padding:12px 16px;gap:16px}}
+        .kcc-pinball[data-presentation='true'] {container-name:kcc-draw;container-type:size;display:flex;flex-direction:column;flex:1;align-self:stretch;width:100%;height:100%;max-width:none;max-height:100%;min-width:0;min-height:0}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-layout {display:grid;flex:1;width:100%;height:100%;min-width:0;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) minmax(0,28%);gap:12px;gap:clamp(8px,min(2cqw,2cqh),24px)}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-meta {grid-column:1;grid-row:1;margin:0;padding:0;font-size:14px;font-size:clamp(14px,min(2cqw,3cqh),28px);line-height:1.5}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-meta>span+span:before {padding:0 12px;padding:0 clamp(8px,min(2cqw,2cqh),32px)}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-field {grid-column:1;grid-row:2;align-self:stretch;min-width:0;min-height:0;height:100%;max-height:100%;max-width:none;margin:0}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-field canvas {width:auto;height:100%;max-width:100%;max-height:100%;object-fit:contain}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-outcome {grid-column:1;grid-row:3;align-self:stretch;align-items:flex-start;width:100%;min-width:0;min-height:0;max-height:100%;padding:12px 0 0;padding-top:clamp(8px,2cqh,24px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#8d805f #142b30;border-top:1px solid #bfa87836;border-left:0}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-start {width:100%;margin-block:auto;text-align:center}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-start button {min-height:44px;font-size:16px;font-size:clamp(16px,min(2.6cqw,4cqh),32px);padding:12px 20px;padding:clamp(12px,2cqh,20px) clamp(16px,2cqw,32px);gap:16px}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-start p {font-size:14px;font-size:clamp(14px,min(2cqw,3cqh),24px);line-height:1.6;margin-top:8px}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-running {width:100%;align-self:flex-start;margin:0;margin-block:auto;text-align:center;font-size:20px;font-size:clamp(20px,min(3cqw,4cqh),44px);line-height:1.5;word-break:keep-all;overflow-wrap:anywhere}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-winners {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-self:stretch;align-items:center;gap:12px;gap:clamp(8px,min(2cqw,2cqh),32px);min-width:0;min-height:0;padding:0 0 8px}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-winner {min-width:0;align-items:center;gap:4px;gap:clamp(4px,1cqh,16px);padding:0;text-align:center}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-place {font-size:14px;font-size:clamp(14px,min(2cqw,3cqh),28px);line-height:1.4}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-winner strong {font-size:20px;font-size:clamp(20px,min(3.8cqw,5cqh),64px);line-height:1.25;letter-spacing:-.02em;overflow-wrap:anywhere;word-break:keep-all}
+        @container kcc-draw (min-aspect-ratio:5/4){
+          .kcc-pinball[data-presentation='true'] .kcc-pinball-layout {grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);column-gap:clamp(16px,min(3cqw,5cqh),64px)}
+          .kcc-pinball[data-presentation='true'] .kcc-pinball-meta {grid-column:1/-1;grid-row:1;justify-content:flex-start}
+          .kcc-pinball[data-presentation='true'] .kcc-pinball-field {grid-column:1;grid-row:2}
+          .kcc-pinball[data-presentation='true'] .kcc-pinball-outcome {grid-column:2;grid-row:2;align-items:flex-start;padding:0 0 0 16px;padding-left:clamp(16px,min(3cqw,5cqh),64px);border-top:0;border-left:1px solid #bfa87836}
+          .kcc-pinball[data-presentation='true'] .kcc-pinball-start {text-align:left}
+          .kcc-pinball[data-presentation='true'] .kcc-pinball-start button {width:100%;justify-content:space-between}
+          .kcc-pinball[data-presentation='true'] .kcc-pinball-running {text-align:left}
+          .kcc-pinball[data-presentation='true'] .kcc-pinball-winners {display:flex;flex-direction:column;justify-content:space-evenly;align-items:stretch;gap:12px;gap:clamp(8px,2cqh,32px);height:100%;padding:0}
+          .kcc-pinball[data-presentation='true'] .kcc-pinball-winner {align-items:flex-start;flex:0 0 auto;text-align:left}
+          .kcc-pinball[data-presentation='true'] .kcc-pinball-winner strong {font-size:20px;font-size:clamp(20px,min(3.8cqw,4.5cqh),64px)}
+        }
         @media(prefers-reduced-motion:reduce){.kcc-pinball-start button{transition:none}}
       `}</style>
     </section>
