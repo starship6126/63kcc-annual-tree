@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ArrowUpRight, Check, Download, Eye, EyeOff, KeyRound, LockKeyhole, RefreshCw, Ticket, Trophy } from 'lucide-react';
 import type { Draw, EventView, Letter } from '../../lib/types';
@@ -8,6 +8,7 @@ import { api } from '../../components/api';
 import { Modal, OrnamentIcon } from '../../components/ui';
 
 interface AdminView { event: EventView; letters: Letter[]; participants: { id: string; nickname: string }[] }
+const expiredEvent = (value: EventView): EventView => ({ ...value, phase: 'expired', me: null, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } });
 const phases = { upcoming: '작성 전', writing: '편지 작성 중', closed: '작성 마감', revealed: '편지 공개 중', expired: '열람 종료' };
 
 export default function AdminPage() {
@@ -20,15 +21,43 @@ export default function AdminPage() {
   const [count, setCount] = useState(50);
   const [codes, setCodes] = useState<string[]>([]);
   const [confirmReveal, setConfirmReveal] = useState(false);
+  const expiryRef = useRef<string | null>(null);
+  const expiredRef = useRef(false);
+  const isExpired = useCallback(() => expiredRef.current || Boolean(expiryRef.current && Date.now() >= Date.parse(expiryRef.current)), []);
+  const expire = useCallback(() => {
+    expiredRef.current = true;
+    setCodes([]); setConfirmReveal(false); setNotice('편지 열람이 종료됐어요.');
+    setView(previous => previous ? { event: expiredEvent(previous.event), letters: [], participants: [] } : previous);
+  }, []);
 
   const load = useCallback(async () => {
-    try { setView(await api<AdminView>('/api/admin')); }
+    try {
+      const next = await api<AdminView>('/api/admin');
+      expiryRef.current = next.event.expiresAt ?? expiryRef.current;
+      if (next.event.phase === 'expired' || isExpired()) {
+        setView({ event: expiredEvent(next.event), letters: [], participants: [] }); expire();
+      } else setView(next);
+    }
     catch (err) { if (view) setError(err instanceof Error ? err.message : '운영 정보를 불러오지 못했어요.'); }
     finally { setInitial(false); }
-  }, [Boolean(view)]);
+  }, [Boolean(view), expire, isExpired]);
 
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { if (view?.event.phase === 'expired') setCodes([]); }, [view?.event.phase]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function checkExpiry() {
+      if (isExpired()) { expire(); return; }
+      if (expiryRef.current) {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(checkExpiry, Math.min(2147483647, Math.max(0, Date.parse(expiryRef.current) - Date.now())));
+      }
+    }
+    checkExpiry();
+    window.addEventListener('focus', checkExpiry);
+    document.addEventListener('visibilitychange', checkExpiry);
+    return () => { if (timer) clearTimeout(timer); window.removeEventListener('focus', checkExpiry); document.removeEventListener('visibilitychange', checkExpiry); };
+  }, [view?.event.expiresAt, expire, isExpired]);
+  useEffect(() => { if (view?.event.phase === 'expired') expire(); }, [view?.event.phase, expire]);
   useEffect(() => {
     if (!view) return;
     const timer = setInterval(() => void load(), 15000);
@@ -43,15 +72,18 @@ export default function AdminPage() {
   }
 
   async function issueCodes() {
+    if (isExpired()) { expire(); return; }
     setBusy('codes'); setError(''); setNotice('');
     try {
       const result = await api<{ codes: string[] }>('/api/admin/codes', { method: 'POST', body: JSON.stringify({ count }) });
+      if (isExpired()) { expire(); return; }
       setCodes(result.codes); setNotice('참여코드를 발급했어요. 이 화면을 닫기 전에 내려받아 주세요.'); await load();
     } catch (err) { setError(err instanceof Error ? err.message : '참여코드를 발급하지 못했어요.'); }
     finally { setBusy(''); }
   }
 
   function downloadCodes() {
+    if (isExpired()) { expire(); return; }
     const content = ['63대 KCC 본부 애뉴얼파티 참여코드', '한 사람에게 하나씩 전달해주세요. 참여코드는 다시 표시되지 않습니다.', '', ...codes.map((code, index) => `${String(index + 1).padStart(2, '0')}. ${code}`)].join('\n');
     const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'KCC-애뉴얼파티-참여코드.txt'; anchor.click();
@@ -59,22 +91,26 @@ export default function AdminPage() {
   }
 
   async function reveal() {
+    if (isExpired()) { expire(); return; }
     setBusy('reveal'); setError('');
-    try { await api('/api/admin/reveal', { method: 'POST', body: '{}' }); setConfirmReveal(false); setNotice('편지가 공개됐어요. 지금부터 72시간 동안 읽을 수 있어요.'); await load(); }
+    try { await api('/api/admin/reveal', { method: 'POST', body: '{}' }); if (isExpired()) { expire(); return; } setConfirmReveal(false); setNotice('편지가 공개됐어요. 지금부터 72시간 동안 읽을 수 있어요.'); await load(); }
     catch (err) { setError(err instanceof Error ? err.message : '편지를 공개하지 못했어요.'); }
     finally { setBusy(''); }
   }
 
   async function draw() {
+    if (isExpired()) { expire(); return; }
     setBusy('draw'); setError('');
     try {
       await api<{ draw: Draw }>('/api/admin/draw', { method: 'POST', body: '{}' });
-      await load(); setNotice('추첨 결과를 저장했어요. 행사장 화면에서 장식이 내려오는 장면을 재생해주세요.');
+      if (isExpired()) { expire(); return; }
+      await load(); if (isExpired()) return; setNotice('추첨 결과를 저장했어요. 행사장 화면에서 장식이 내려오는 장면을 재생해주세요.');
     } catch (err) { setError(err instanceof Error ? err.message : '추첨을 진행하지 못했어요.'); }
     finally { setBusy(''); }
   }
 
   async function hide(letter: Letter) {
+    if (isExpired()) { expire(); return; }
     setBusy(letter.id); setError('');
     try { await api(`/api/admin/letters/${letter.id}`, { method: 'PATCH', body: JSON.stringify({ hidden: !letter.hidden }) }); await load(); }
     catch (err) { setError(err instanceof Error ? err.message : '편지 상태를 변경하지 못했어요.'); }
@@ -112,7 +148,7 @@ export default function AdminPage() {
     <div className="admin-grid">
       <section className="glass-panel admin-card">
         <Ticket className="gold-icon" size={24} /><h2>참여코드</h2><p className="quiet-copy">한 사람에게 코드 하나를 전달해주세요. 실명과 익명 닉네임은 참여자가 직접 등록해요.</p>
-        <div className="admin-actions"><label className="sr-only" htmlFor="code-count">발급할 코드 수</label><input className="field count-field" id="code-count" type="number" min={1} max={100} value={count} onChange={e => setCount(Number(e.target.value))} /><button className="btn btn-primary" disabled={Boolean(busy) || count < 1 || count > 100 || !Number.isInteger(count)} onClick={() => void issueCodes()}>{busy === 'codes' ? '발급 중…' : '참여코드 발급'}</button></div>
+        <div className="admin-actions"><label className="sr-only" htmlFor="code-count">발급할 코드 수</label><input className="field count-field" id="code-count" type="number" min={1} max={100} value={count} onChange={e => setCount(Number(e.target.value))} /><button className="btn btn-primary" disabled={Boolean(busy) || event.phase === 'expired' || count < 1 || count > 100 || !Number.isInteger(count)} onClick={() => void issueCodes()}>{busy === 'codes' ? '발급 중…' : '참여코드 발급'}</button></div>
         {codes.length ? <div className="issued-codes"><div className="admin-actions"><strong>새 참여코드 {codes.length}개</strong><button className="btn btn-subtle" onClick={downloadCodes}><Download size={15} />내려받기</button></div><div className="code-list">{codes.map(code => <code key={code}>{code}</code>)}</div><p className="small-copy">안전하게 보관해주세요. 다른 사람의 코드는 공유하지 마세요.</p></div> : null}
       </section>
       <section className="glass-panel admin-card">

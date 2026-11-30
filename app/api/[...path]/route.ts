@@ -49,6 +49,14 @@ async function handleGet(req: NextRequest, path: string[]) {
   const state = await readState();
   const identity = identities(req);
   if (joined === 'event') return json(eventView(state, identity.memberId, identity.isAdmin));
+  if (joined === 'admin') {
+    admin(req);
+    const visible = phase(state) === 'revealed';
+    return json({ event: eventView(state, identity.memberId, true),
+      letters: state.letters.map(l => ({ id: l.id, body: visible && l.recipientId === null ? l.body : '', ornament: l.ornament,
+        recipientId: l.recipientId ? 'private' : null, createdAt: l.createdAt, hidden: l.hidden })),
+      participants: state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname })) });
+  }
   assertAlive(state);
   if (joined === 'people') {
     member(req, state);
@@ -62,14 +70,6 @@ async function handleGet(req: NextRequest, path: string[]) {
     return json({ letters: listLetters(state, member(req, state).id, mode) });
   }
   if (path[0] === 'letters' && path.length === 2) return json({ letter: getLetter(state, member(req, state).id, path[1]) });
-  if (joined === 'admin') {
-    admin(req);
-    const visible = phase(state) === 'revealed';
-    return json({ event: eventView(state, identity.memberId, true),
-      letters: state.letters.map(l => ({ id: l.id, body: visible && l.recipientId === null ? l.body : '', ornament: l.ornament,
-        recipientId: l.recipientId ? 'private' : null, createdAt: l.createdAt, hidden: l.hidden })),
-      participants: state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname })) });
-  }
   throw new AppError(404, '페이지를 찾을 수 없어요.');
 }
 async function handleWrite(req: NextRequest, path: string[]) {
