@@ -5,7 +5,8 @@ export interface Snapshot { state: State; etag: string | null }
 export interface Adapter { read(): Promise<Snapshot>; write(state: State, etag: string | null): Promise<void> }
 export const blobAdapter: Adapter = {
   async read() {
-    const result = await get(PATH, { access: 'private', useCache: false });
+    // Compressed responses can carry a weak ETag, which Blob rejects for CAS writes.
+    const result = await get(PATH, { access: 'private', useCache: false, headers: { 'Accept-Encoding': 'identity' } });
     if (!result) return { state: initialState(), etag: null };
     if (result.statusCode !== 200) throw new Error('Unexpected blob response');
     return { state: JSON.parse(await new Response(result.stream).text()) as State, etag: result.blob.etag };

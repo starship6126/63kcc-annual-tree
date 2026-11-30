@@ -147,7 +147,7 @@ describe('durable expiration and provider adapter', () => {
   it('initializes empty storage and disables the provider read cache', async () => {
     mocked.get.mockResolvedValueOnce(null);
     expect(await blobAdapter.read()).toEqual({ state: initialState(), etag: null });
-    expect(mocked.get).toHaveBeenLastCalledWith('event/kcc-63-state.json', { access: 'private', useCache: false });
+    expect(mocked.get).toHaveBeenLastCalledWith('event/kcc-63-state.json', { access: 'private', useCache: false, headers: { 'Accept-Encoding': 'identity' } });
   });
 
   it('loads a JSON snapshot with its etag and rejects unexpected provider responses', async () => {
