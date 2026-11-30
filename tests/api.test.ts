@@ -18,11 +18,12 @@ const HOST = 'https://kcc.example';
 function cookie(role: 'member' | 'admin', id?: string) {
   return `${role === 'member' ? 'kcc_member' : 'kcc_admin'}=${signSession(id || (role === 'admin' ? 'operator' : memory.state!.participants[0].id), role)}`;
 }
-async function request(path: string, options: { method?: string; cookie?: string; input?: unknown; origin?: string | null; raw?: string; authorization?: string } = {}) {
+async function request(path: string, options: { method?: string; cookie?: string; input?: unknown; origin?: string | null; raw?: string; authorization?: string; forwardedFor?: string } = {}) {
   const method = options.method || 'GET';
   const headers: Record<string, string> = {};
   if (options.cookie) headers.cookie = options.cookie;
   if (options.authorization) headers.authorization = options.authorization;
+  if (options.forwardedFor) headers['x-vercel-forwarded-for'] = options.forwardedFor;
   if (method !== 'GET' && options.origin !== null) headers.origin = options.origin || HOST;
   const req = new NextRequest(`${HOST}/api/${path}`, { method, headers,
     ...(method !== 'GET' ? { body: options.raw ?? JSON.stringify(options.input ?? {}) } : {}),
@@ -152,6 +153,56 @@ describe('write endpoints and safe errors', () => {
   it('throttles repeated failed code attempts instead of accepting unlimited guesses', async () => {
     for (let i = 0; i < 10; i++) expect((await request('auth', { method: 'POST', input: { code: 'bad' } })).res.status).toBe(401);
     expect((await request('auth', { method: 'POST', input: { code: 'bad' } })).res.status).toBe(429);
+  });
+
+  it('admits 50 attendees checking, registering, and resuming through the same venue WiFi', async () => {
+    memory.state = initialState();
+    const codes = Array.from({ length: 50 }, (_, index) => (index + 1).toString(16).padStart(16, '0').toUpperCase());
+    memory.state.codes = codes.map(code => ({ hash: digest(code), claimedBy: null }));
+    const forwardedFor = '203.0.113.7';
+    const ids = new Set<string>();
+    for (const [index, code] of codes.entries()) {
+      const verified = await request('auth', { method: 'POST', forwardedFor, input: { code } });
+      expect(verified.res.status).toBe(200); expect(verified.data).toEqual({ needsRegistration: true });
+      const signup = await request('auth', { method: 'POST', forwardedFor, input: { code, realName: `참가자${index}`, nickname: `눈꽃${index}` } });
+      expect(signup.res.status).toBe(200); ids.add(signup.data.me.id);
+      const resume = await request('auth', { method: 'POST', forwardedFor, input: { code } });
+      expect(resume.res.status).toBe(200); expect(resume.data.me.id).toBe(signup.data.me.id);
+    }
+    expect(ids.size).toBe(50); expect(memory.state.participants).toHaveLength(50);
+    expect(memory.state.attempts).toEqual([]);
+  });
+
+  it('keeps invalid guesses throttled while valid codes still admit people on the same IP', async () => {
+    const code = '0123456789ABCDEF';
+    memory.state = initialState(); memory.state.codes.push({ hash: digest(code), claimedBy: null });
+    const forwardedFor = '203.0.113.7';
+    for (let index = 0; index < 10; index++) expect((await request('auth', { method: 'POST', forwardedFor, input: { code: 'bad' } })).res.status).toBe(401);
+    expect((await request('auth', { method: 'POST', forwardedFor, input: { code: 'FFFFFFFFFFFFFFFF' } })).res.status).toBe(429);
+    expect((await request('auth', { method: 'POST', forwardedFor, input: { code } })).data).toEqual({ needsRegistration: true });
+    const signup = await request('auth', { method: 'POST', forwardedFor, input: { code, realName: '참가자', nickname: '겨울밤' } });
+    expect(signup.res.status).toBe(200);
+    expect((await request('auth', { method: 'POST', forwardedFor, input: { code } })).data.me.id).toBe(signup.data.me.id);
+    // A success neither spends nor resets the shared failure budget.
+    expect(memory.state.attempts).toHaveLength(1); expect(memory.state.attempts[0].count).toBe(11);
+    expect((await request('auth', { method: 'POST', forwardedFor, input: { code: 'FFFFFFFFFFFFFFFF' } })).res.status).toBe(429);
+    vi.setSystemTime(OPEN + 15 * 60 * 1000);
+    expect((await request('auth', { method: 'POST', forwardedFor, input: { code: 'FFFFFFFFFFFFFFFF' } })).res.status).toBe(401);
+  });
+
+  it('does not charge the shared IP for a valid code with invalid or duplicate registration names', async () => {
+    const code = '0123456789ABCDEF'; memory.state!.codes.push({ hash: digest(code), claimedBy: null });
+    expect((await request('auth', { method: 'POST', input: { code, realName: '가', nickname: '새별명' } })).res.status).toBe(400);
+    for (let index = 0; index < 12; index++) expect((await request('auth', { method: 'POST', input: { code, realName: '참가자', nickname: '별명0' } })).res.status).toBe(409);
+    expect(memory.state!.attempts).toEqual([]);
+    expect((await request('auth', { method: 'POST', input: { code, realName: '참가자', nickname: '새별명' } })).res.status).toBe(200);
+    expect(memory.state!.attempts).toEqual([]);
+  });
+
+  it('returns expiration instead of adding new login failure data after retention cleanup', async () => {
+    reveal(memory.state!, CLOSE); vi.setSystemTime(CLOSE + 72 * 60 * 60 * 1000);
+    expect((await request('auth', { method: 'POST', input: { code: '0123456789ABCDEF' } })).res.status).toBe(410);
+    expect(memory.state!.attempts).toEqual([]); expect(memory.state!.codes).toEqual([]);
   });
 
   it('protects operator login, creates usable participation codes, and supports logout', async () => {

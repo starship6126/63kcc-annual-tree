@@ -558,3 +558,99 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 @media (max-height: 600px) and (max-width: 760px) and (min-aspect-ratio: 1/1) and (pointer: coarse) {
   .home-page .winter-scene { height: calc(100vh - 100px); height: calc(100svh - 100px); }
 }
+
+/* A quiet arrival: participants enter before the rest of the controls appear. */
+.brand-mark {
+  width: 36px;
+  height: 40px;
+  padding: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: #fff;
+}
+.brand-mark img { width: 100%; height: 100%; object-fit: contain; }
+.home-page.home-entry {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh;
+  height: 100svh;
+  height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.home-entry .site-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 64px;
+  padding: 8px 20px;
+  border: 0;
+  background: #091b34;
+}
+.home-entry .brand { min-height: 0; font-size: 20px; }
+.home-entry .brand-mark { width: 36px; height: 40px; }
+.home-entry .winter-scene { width: 100%; height: 100%; min-height: 0; max-height: none; }
+.home-entry .hero-heading { padding: 20px 16px 0; }
+.home-entry .scene-art { inset: 96px 0 0; }
+.entry-action {
+  position: absolute;
+  top: 62%;
+  left: 50%;
+  z-index: 2;
+  width: min(80%, 288px);
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+.participate-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 24px;
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  background: var(--gold);
+  color: #24372f;
+  font-size: 16px;
+  font-weight: 500;
+  box-shadow: 0 4px 24px rgba(3, 12, 24, .24);
+  transition: background .18s cubic-bezier(.22, 1, .36, 1);
+}
+.participate-button:hover:not(:disabled) { background: #eddbb6; }
+.participate-button:active:not(:disabled) { background: #d8bc86; }
+.entry-note { margin-top: 16px; color: var(--text-secondary); font-size: 12px; line-height: 1.7; }
+.entry-error { color: var(--error); }
+.home-entry .toast { bottom: 24px; }
+@media (max-height: 600px) {
+  .home-entry .site-header { min-height: 52px; padding: 4px 16px; }
+  .home-entry .brand-mark { width: 28px; height: 32px; }
+  .home-entry .brand { font-size: 18px; }
+  .home-entry .hero-heading { padding-top: 12px; }
+  .home-entry .event-host { margin-top: 8px; }
+  .home-entry .hero-heading h1 { margin-top: 4px; font-size: clamp(24px, 6vmin, 36px); }
+  .home-entry .hero-description { margin-top: 4px; }
+  .home-entry .scene-art { top: 72px; }
+  .home-entry .entry-action { top: 70%; }
+  .participate-button { min-height: 48px; }
+}
+
+.admin-code-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0 0 24px;
+}
+.admin-code-stats > div { min-width: 0; }
+.admin-code-stats dt { margin: 0 0 8px; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
+.admin-code-stats dd { margin: 0; color: var(--text); font-size: 20px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.admin-code-stats dd span { margin-left: 4px; color: var(--text-muted); font-size: 12px; }
+.admin-card label.small-copy { display: block; margin-bottom: 8px; }
+
+/* Very short windows can scroll to the sole entry action instead of clipping it. */
+@media (max-height: 320px) {
+  .home-page.home-entry { min-height: 360px; overflow: visible; }
+  .home-entry .winter-scene { overflow: visible; }
+}

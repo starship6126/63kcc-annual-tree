@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { start } from 'workflow/api';
 import { retireEvent } from '@/workflows/retire-event';
 import { readState, transact } from '@/lib/store';
-import { AppError, assertAlive, drawWinners, eventView, getLetter, listLetters, memberFor, phase, register, removeLetter, reveal, safeLetter, safeMember, saveLetter, throttle, type State } from '@/lib/domain';
+import { attemptAdmission } from '@/lib/admission';
+import { AppError, assertAlive, drawWinners, eventView, getLetter, listLetters, memberFor, phase, removeLetter, reveal, safeLetter, safeMember, saveLetter, throttle, type State } from '@/lib/domain';
 import { digest, equal, newCode, normalizeCode, readSession, signSession } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
@@ -34,9 +35,12 @@ function enforceOrigin(req: NextRequest) {
   const origin = req.headers.get('origin');
   if (!origin || origin !== new URL(req.url).origin) throw new AppError(403, '사이트에서 다시 시도해주세요.');
 }
-async function limit(req: NextRequest, namespace: string) {
+function limitKey(req: NextRequest, namespace: string) {
   const ip = (req.headers.get('x-vercel-forwarded-for') || req.headers.get('x-forwarded-for') || 'local').split(',')[0].trim();
-  const allowed = await transact(state => throttle(state, digest(`${namespace}:${ip}`)));
+  return digest(`${namespace}:${ip}`);
+}
+async function limit(req: NextRequest, namespace: string) {
+  const allowed = await transact(state => throttle(state, limitKey(req, namespace)));
   if (!allowed) throw new AppError(429, '잠시 후 다시 시도해주세요.');
 }
 async function handleGet(req: NextRequest, path: string[]) {
@@ -51,8 +55,11 @@ async function handleGet(req: NextRequest, path: string[]) {
   if (joined === 'event') return json(eventView(state, identity.memberId, identity.isAdmin));
   if (joined === 'admin') {
     admin(req);
-    const visible = phase(state) === 'revealed';
-    return json({ event: eventView(state, identity.memberId, true),
+    const currentPhase = phase(state);
+    const visible = currentPhase === 'revealed';
+    const total = currentPhase === 'expired' ? 0 : state.codes.length;
+    const claimed = currentPhase === 'expired' ? 0 : state.codes.filter(code => code.claimedBy !== null).length;
+    return json({ event: eventView(state, identity.memberId, true), codeStats: { total, claimed, available: total - claimed },
       letters: state.letters.map(l => ({ id: l.id, body: visible && l.recipientId === null ? l.body : '', ornament: l.ornament,
         recipientId: l.recipientId ? 'private' : null, createdAt: l.createdAt, hidden: l.hidden })),
       participants: state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname })) });
@@ -78,12 +85,13 @@ async function handleWrite(req: NextRequest, path: string[]) {
   if (req.method === 'DELETE' && (joined === 'auth' || joined === 'admin/login')) return setCookie(json({ ok: true }), joined === 'auth' ? MEMBER_COOKIE : ADMIN_COOKIE, '', 0);
   const input = await body(req);
   if (req.method === 'POST' && joined === 'auth') {
-    await limit(req, 'join');
     const code = normalizeCode(input.code);
-    if (!/^[A-F0-9]{16}$/.test(code)) throw new AppError(401, '참여코드를 다시 확인해주세요.');
-    const result = await transact(state => register(state, digest(code), input));
-    if (!result) return json({ needsRegistration: true });
-    return setCookie(json({ me: safeMember(result) }), MEMBER_COOKIE, signSession(result.id, 'member'), 30 * 24 * 3600);
+    const codeHash = /^[A-F0-9]{16}$/.test(code) ? digest(code) : null;
+    const result = await transact(state => attemptAdmission(state, codeHash, input, limitKey(req, 'join')));
+    if (result.kind === 'throttled') throw new AppError(429, '잠시 후 다시 시도해주세요.');
+    if (result.kind === 'invalid') throw new AppError(401, '참여코드를 다시 확인해주세요.');
+    if (!result.member) return json({ needsRegistration: true });
+    return setCookie(json({ me: safeMember(result.member) }), MEMBER_COOKIE, signSession(result.member.id, 'member'), 30 * 24 * 3600);
   }
   if (req.method === 'POST' && joined === 'admin/login') {
     await limit(req, 'operator');
@@ -94,12 +102,21 @@ async function handleWrite(req: NextRequest, path: string[]) {
   if (path[0] === 'admin') {
     admin(req);
     if (req.method === 'POST' && joined === 'admin/codes') {
-      const count = Number(input.count);
-      if (!Number.isInteger(count) || count < 1 || count > 100) throw new AppError(400, '참여코드는 1~100개씩 만들 수 있어요.');
+      const count = input.count;
+      if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 100) throw new AppError(400, '참여코드는 1~100개씩 만들 수 있어요.');
       const codes = await transact(state => {
         assertAlive(state);
-        const fresh = Array.from({ length: count }, newCode);
-        state.codes.push(...fresh.map(code => ({ hash: digest(normalizeCode(code)), claimedBy: null })));
+        const hashes = new Set(state.codes.map(code => code.hash));
+        const fresh: string[] = [];
+        const pending: State['codes'] = [];
+        for (let attempt = 0; fresh.length < count && attempt < count * 16; attempt++) {
+          const code = newCode();
+          const hash = digest(normalizeCode(code));
+          if (hashes.has(hash)) continue;
+          hashes.add(hash); fresh.push(code); pending.push({ hash, claimedBy: null });
+        }
+        if (fresh.length !== count) throw new AppError(503, '참여코드를 만들지 못했어요. 잠시 후 다시 시도해주세요.');
+        state.codes.push(...pending);
         return fresh;
       });
       return json({ codes });

@@ -240,7 +240,7 @@ export default function StagePage() {
         <p className="stage-caption">{expired ? '함께여서 따뜻했던 우리의 밤' : '우리의 한 해가, 한 그루의 추억으로'}</p>
       </section>
       <aside className="stage-join-panel" aria-label="휴대폰 참여 안내">
-        <div className="stage-info-copy"><h1>63대 KCC 본부<br />애뉴얼파티</h1>
+        <div className="stage-info-copy"><div className="stage-event-brand"><span className="stage-kcc-mark"><img src="/kcc-mark.jpg" alt="KCC 본부 마크" width="404" height="440" /></span><h1>63대 KCC 본부<br />애뉴얼파티</h1></div>
         <p className="stage-letter-total"><strong>{event?.stats.letters ?? 0}</strong><span>장의 편지가 모였어요</span></p>
         <p className="stage-event-time">2026.12.19 · 19:00–22:00 · 한국시간</p></div>
         <div className="stage-join-action"><div className="stage-join-qr"><img src="/join-qr.svg" alt="휴대폰으로 참여 사이트 열기 QR 코드" width="256" height="256" /></div>

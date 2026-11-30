@@ -126,6 +126,26 @@
   letter-spacing: -.03em;
   line-height: 1.2;
 }
+.stage-event-brand {
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 1.6vmin, 28px);
+  min-width: 0;
+}
+.stage-kcc-mark {
+  display: block;
+  flex-shrink: 0;
+  width: clamp(44px, 6vmin, 112px);
+  padding: clamp(3px, .45vmin, 8px);
+  border-radius: 3px;
+  background: #fff;
+}
+.stage-kcc-mark img {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+}
 .stage-letter-total {
   display: flex;
   align-items: baseline;

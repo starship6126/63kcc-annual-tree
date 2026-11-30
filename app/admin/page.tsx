@@ -7,7 +7,8 @@ import type { Draw, EventView, Letter } from '../../lib/types';
 import { api } from '../../components/api';
 import { Modal, OrnamentIcon } from '../../components/ui';
 
-interface AdminView { event: EventView; letters: Letter[]; participants: { id: string; nickname: string }[] }
+interface AdminView { event: EventView; letters: Letter[]; participants: { id: string; nickname: string }[]; codeStats: { total: number; claimed: number; available: number } }
+const emptyCodeStats = { total: 0, claimed: 0, available: 0 };
 const expiredEvent = (value: EventView): EventView => ({ ...value, phase: 'expired', me: null, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } });
 const phases = { upcoming: '작성 전', writing: '편지 작성 중', closed: '작성 마감', revealed: '편지 공개 중', expired: '열람 종료' };
 
@@ -27,18 +28,18 @@ export default function AdminPage() {
   const expire = useCallback(() => {
     expiredRef.current = true;
     setCodes([]); setConfirmReveal(false); setNotice('편지 열람이 종료됐어요.');
-    setView(previous => previous ? { event: expiredEvent(previous.event), letters: [], participants: [] } : previous);
+    setView(previous => previous ? { event: expiredEvent(previous.event), letters: [], participants: [], codeStats: emptyCodeStats } : previous);
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (reportError = false) => {
     try {
       const next = await api<AdminView>('/api/admin');
       expiryRef.current = next.event.expiresAt ?? expiryRef.current;
       if (next.event.phase === 'expired' || isExpired()) {
-        setView({ event: expiredEvent(next.event), letters: [], participants: [] }); expire();
+        setView({ event: expiredEvent(next.event), letters: [], participants: [], codeStats: emptyCodeStats }); expire();
       } else setView(next);
     }
-    catch (err) { if (view) setError(err instanceof Error ? err.message : '운영 정보를 불러오지 못했어요.'); }
+    catch (err) { if (view || reportError) setError(err instanceof Error ? err.message : '운영 정보를 불러오지 못했어요.'); }
     finally { setInitial(false); }
   }, [Boolean(view), expire, isExpired]);
 
@@ -66,7 +67,7 @@ export default function AdminPage() {
 
   async function login(event: FormEvent) {
     event.preventDefault(); setBusy('login'); setError('');
-    try { await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ key }) }); setKey(''); await load(); }
+    try { await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ key }) }); setKey(''); await load(true); }
     catch (err) { setError(err instanceof Error ? err.message : '관리자 키를 확인해주세요.'); }
     finally { setBusy(''); }
   }
@@ -77,8 +78,8 @@ export default function AdminPage() {
     try {
       const result = await api<{ codes: string[] }>('/api/admin/codes', { method: 'POST', body: JSON.stringify({ count }) });
       if (isExpired()) { expire(); return; }
-      setCodes(result.codes); setNotice('참여코드를 발급했어요. 이 화면을 닫기 전에 내려받아 주세요.'); await load();
-    } catch (err) { setError(err instanceof Error ? err.message : '참여코드를 발급하지 못했어요.'); }
+      setCodes(previous => [...previous, ...result.codes]); setNotice(`${result.codes.length}개 코드를 미리 등록했어요. 이 화면을 닫기 전에 목록을 내려받아 주세요.`); await load();
+    } catch (err) { setError(err instanceof Error ? err.message : '참여코드를 등록하지 못했어요.'); }
     finally { setBusy(''); }
   }
 
@@ -147,9 +148,11 @@ export default function AdminPage() {
     </div>
     <div className="admin-grid">
       <section className="glass-panel admin-card">
-        <Ticket className="gold-icon" size={24} /><h2>참여코드</h2><p className="quiet-copy">한 사람에게 코드 하나를 전달해주세요. 실명과 익명 닉네임은 참여자가 직접 등록해요.</p>
-        <div className="admin-actions"><label className="sr-only" htmlFor="code-count">발급할 코드 수</label><input className="field count-field" id="code-count" type="number" min={1} max={100} value={count} onChange={e => setCount(Number(e.target.value))} /><button className="btn btn-primary" disabled={Boolean(busy) || event.phase === 'expired' || count < 1 || count > 100 || !Number.isInteger(count)} onClick={() => void issueCodes()}>{busy === 'codes' ? '발급 중…' : '참여코드 발급'}</button></div>
-        {codes.length ? <div className="issued-codes"><div className="admin-actions"><strong>새 참여코드 {codes.length}개</strong><button className="btn btn-subtle" onClick={downloadCodes}><Download size={15} />내려받기</button></div><div className="code-list">{codes.map(code => <code key={code}>{code}</code>)}</div><p className="small-copy">안전하게 보관해주세요. 다른 사람의 코드는 공유하지 마세요.</p></div> : null}
+        <Ticket className="gold-icon" size={24} /><h2>참여코드 미리 준비</h2><p className="quiet-copy">행사 전에 필요한 개수만큼 랜덤 코드를 등록하고, 목록을 내려받아 한 사람에게 하나씩 전달해주세요. 등록된 코드로만 입장할 수 있어요.</p>
+        <dl className="admin-code-stats" aria-label="참여코드 등록 현황"><div><dt>등록</dt><dd>{view.codeStats.total}<span>개</span></dd></div><div><dt>사용 중</dt><dd>{view.codeStats.claimed}<span>개</span></dd></div><div><dt>미사용</dt><dd>{view.codeStats.available}<span>개</span></dd></div></dl>
+        <label className="small-copy" htmlFor="code-count">새로 등록할 개수</label><div className="admin-actions"><input className="field count-field" id="code-count" type="number" min={1} max={100} value={count} onChange={e => setCount(Number(e.target.value))} /><button className="btn btn-primary" disabled={Boolean(busy) || event.phase === 'expired' || count < 1 || count > 100 || !Number.isInteger(count)} onClick={() => void issueCodes()}>{busy === 'codes' ? '등록 중…' : '랜덤 코드 등록'}</button></div>
+        <p className="small-copy">생성과 동시에 저장돼요. 실명과 익명 닉네임은 참여자가 처음 입장할 때 등록해요. 이 코드는 재입장에도 사용하니 개인별로 보관해주세요.</p>
+        {codes.length ? <div className="issued-codes"><div className="admin-actions"><strong>이번 화면에서 등록한 코드 {codes.length}개</strong><button className="btn btn-subtle" onClick={downloadCodes}><Download size={15} />목록 내려받기</button></div><div className="code-list">{codes.map(code => <code key={code}>{code}</code>)}</div><p className="small-copy">이 화면을 닫거나 새로고침하면 원문 목록을 다시 볼 수 없어요. 먼저 내려받아 안전하게 보관해주세요.</p></div> : null}
       </section>
       <section className="glass-panel admin-card">
         <LockKeyhole className="gold-icon" size={24} /><h2>편지 공개</h2><p className="quiet-copy">22시에 작성이 마감돼요. 공개하면 전체편지는 모두에게, 비밀편지는 받는 사람에게만 열려요.</p>
@@ -161,10 +164,10 @@ export default function AdminPage() {
         {event.draw ? <><div className="winner-names">{event.draw.winners.map(winner => <span key={winner.id}>{winner.nickname}</span>)}</div><Link href="/stage?draw=1" className="btn btn-primary" target="_blank">추첨 장면 재생<ArrowUpRight size={16} /></Link></> : <button className="btn btn-primary" disabled={Boolean(busy) || event.phase !== 'revealed' || event.stats.eligible < 3} onClick={() => void draw()}>{busy === 'draw' ? '추첨하고 있어요…' : '2등 당첨자 3명 뽑기'}<Trophy size={16} /></button>}
         <p className="small-copy">결과는 한 번 저장되며, 장면을 다시 재생해도 당첨자는 같아요.</p>
       </section>
-      <section className="glass-panel admin-card"><h2>참여 닉네임</h2><p className="quiet-copy">실명과 편지 작성자의 연결정보는 표시하지 않아요.</p><div className="nickname-list">{view.participants.length ? view.participants.map(person => <span key={person.id}>{person.nickname}</span>) : <p className="small-copy">첫 참여자를 기다리고 있어요.</p>}</div></section>
+      <section className="glass-panel admin-card"><h2>참여 닉네임</h2><p className="quiet-copy">실명과 편지 작성자의 연결정보는 표시하지 않아요.</p><div className="nickname-list">{view.participants.length ? view.participants.map(person => <span key={person.id}>{person.nickname}</span>) : <p className="small-copy">{event.phase === 'expired' ? '열람 종료로 참여정보가 삭제됐어요.' : '첫 참여자를 기다리고 있어요.'}</p>}</div></section>
     </div>
     <section className="glass-panel admin-card moderation-card"><div className="admin-actions"><div><h2>편지 관리</h2><p className="quiet-copy">현장 요청이 있으면 해당 편지를 숨길 수 있어요. 비밀편지 본문은 표시하지 않아요.</p></div></div>
-      {view.letters.length ? <div className="moderation-list">{view.letters.map(letter => <article className={`letter-item ${letter.hidden ? 'is-hidden' : ''}`} key={letter.id}><OrnamentIcon kind={letter.ornament} /><div><span className="small-copy">{letter.recipientId ? '비밀편지' : '전체편지'} · {new Date(letter.createdAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' })}</span><p>{letter.recipientId ? '받는 사람만 읽을 수 있는 편지예요.' : letter.body || '편지가 공개되면 내용을 확인할 수 있어요.'}</p><code className="small-copy">{letter.id}</code></div><button className="btn btn-subtle" disabled={Boolean(busy)} onClick={() => void hide(letter)}>{letter.hidden ? <Eye size={16} /> : <EyeOff size={16} />}{letter.hidden ? '다시 표시' : '숨기기'}</button></article>)}</div> : <p className="quiet-copy empty-copy">아직 도착한 편지가 없어요.</p>}
+      {view.letters.length ? <div className="moderation-list">{view.letters.map(letter => <article className={`letter-item ${letter.hidden ? 'is-hidden' : ''}`} key={letter.id}><OrnamentIcon kind={letter.ornament} /><div><span className="small-copy">{letter.recipientId ? '비밀편지' : '전체편지'} · {new Date(letter.createdAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' })}</span><p>{letter.recipientId ? '받는 사람만 읽을 수 있는 편지예요.' : letter.body || '편지가 공개되면 내용을 확인할 수 있어요.'}</p><code className="small-copy">{letter.id}</code></div><button className="btn btn-subtle" disabled={Boolean(busy)} onClick={() => void hide(letter)}>{letter.hidden ? <Eye size={16} /> : <EyeOff size={16} />}{letter.hidden ? '다시 표시' : '숨기기'}</button></article>)}</div> : <p className="quiet-copy empty-copy">{event.phase === 'expired' ? '열람 종료로 편지가 삭제됐어요.' : '아직 도착한 편지가 없어요.'}</p>}
     </section>
     <p className="small-copy admin-footnote">공개 후 72시간이 지나면 열람을 닫고 편지와 참여정보를 삭제해요.</p>
   </div>

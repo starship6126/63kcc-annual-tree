@@ -23,6 +23,7 @@ export default function Home() {
   const [notice, setNotice] = useState('');
   const viewRef = useRef<EventView | null>(null);
   const selectedRef = useRef<Letter | null>(null);
+  const authGeneration = useRef(0);
   useEffect(() => { selectedRef.current = selected; }, [selected]);
   const expireView = useCallback(() => {
     setPanel(null); setSelected(null); setEditing(null); selectedRef.current = null;
@@ -32,9 +33,15 @@ export default function Home() {
     }
   }, []);
   const refresh = useCallback(async () => {
+    const generation = authGeneration.current;
     try {
       const next = await api<EventView>('/api/event');
+      if (generation !== authGeneration.current) return;
       const expired = next.phase === 'expired' || viewRef.current?.phase === 'expired' || Boolean(next.expiresAt && Date.now() >= new Date(next.expiresAt).getTime());
+      if (viewRef.current?.me?.id !== next.me?.id) {
+        setSelected(null); selectedRef.current = null; setEditing(null);
+        setPanel(value => !next.me && value === 'join' ? value : null);
+      }
       viewRef.current = next;
       if (expired) expireView();
       else {
@@ -46,7 +53,7 @@ export default function Home() {
         }
       }
       setError('');
-    } catch (err) { setError(err instanceof Error ? err.message : '연결을 확인해주세요.'); }
+    } catch (err) { if (generation === authGeneration.current) setError(err instanceof Error ? err.message : '연결을 확인해주세요.'); }
   }, [expireView]);
   useEffect(() => {
     void refresh();
@@ -58,11 +65,13 @@ export default function Home() {
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 4500); return () => clearTimeout(timer); }, [notice]);
   const open = (target: Panel) => { setEditing(null); setPanel((target === 'compose' || target === 'mine' || target === 'inbox') && !event?.me ? 'join' : target); };
   const read = async (id: string) => {
-    if (!viewRef.current?.me) { setPanel('join'); return; }
+    const reader = viewRef.current?.me;
+    if (!reader) { setPanel('join'); return; }
     try {
       const data = await api<{ letter: Letter }>(`/api/letters/${encodeURIComponent(id)}`);
       const current = viewRef.current;
-      if (!current || current.phase === 'expired' || Boolean(current.expiresAt && Date.now() >= new Date(current.expiresAt).getTime())) { expireView(); return; }
+      if (!current?.me || current.me.id !== reader.id) return;
+      if (current.phase === 'expired' || Boolean(current.expiresAt && Date.now() >= new Date(current.expiresAt).getTime())) { expireView(); return; }
       selectedRef.current = data.letter; setSelected(data.letter); setPanel('letter');
     } catch (err) { setNotice(err instanceof Error ? err.message : '아직 편지를 열 수 없어요.'); }
   };
@@ -74,16 +83,37 @@ export default function Home() {
     return () => clearTimeout(timer);
   }, [event?.expiresAt, event?.phase, expireView]);
   const phase = event?.phase || 'upcoming';
-  return <main className="home-page">
-    <a href="#main-content" className="skip-link">본문으로 건너뛰기</a>
+  const isParticipant = Boolean(event?.me);
+  useEffect(() => {
+    if (!event || event.me) return;
+    setSelected(null); selectedRef.current = null; setEditing(null);
+    setPanel(value => value === 'join' ? value : null);
+  }, [event?.me?.id, Boolean(event)]);
+  async function logout() {
+    const generation = ++authGeneration.current;
+    try {
+      await api('/api/auth', { method: 'DELETE' });
+      if (generation !== authGeneration.current) return;
+      authGeneration.current += 1;
+      setPanel(null); setSelected(null); selectedRef.current = null; setEditing(null); setNotice('');
+      if (viewRef.current) {
+        const next = { ...viewRef.current, me: null };
+        viewRef.current = next; setEvent(next);
+      }
+      void refresh();
+    } catch (err) { setNotice(err instanceof Error ? err.message : '나가기를 완료하지 못했어요. 다시 시도해주세요.'); }
+  }
+  const brand = <><span className="brand-mark"><img src="/kcc-mark.jpg" alt="KCC 본부 마크" width="404" height="440" /></span><span>KCC <span className="brand-year">63대 본부</span></span></>;
+  return <main className={`home-page ${isParticipant ? 'home-participant' : 'home-entry'}`}>
+    {isParticipant ? <a href="#main-content" className="skip-link">본문으로 건너뛰기</a> : null}
     <header className="site-header">
-      <Link href="/" className="brand" aria-label="KCC 편지 트리 홈"><span className="brand-mark">K</span><span>KCC <span className="brand-year">63대</span></span></Link>
-      <nav className="header-nav" aria-label="편지 메뉴">
+      {isParticipant ? <Link href="/" className="brand" aria-label="KCC 편지 트리 홈">{brand}</Link> : <div className="brand entry-brand">{brand}</div>}
+      {isParticipant ? <><nav className="header-nav" aria-label="편지 메뉴">
         <button onClick={() => open('mine')}><Mail size={16} /><span>내 편지</span></button>
         <button onClick={() => open('inbox')}><LockKeyhole size={16} /><span>받은 편지</span></button>
         <button onClick={() => setPanel('demo')} className="draw-nav"><Gift size={16} /><span>럭키드로우</span></button>
       </nav>
-      <button className="header-join" aria-label={event?.me ? `${event.me.nickname} 계정에서 나가기` : '참여하기'} onClick={() => { if (event?.me) { void api('/api/auth', { method: 'DELETE' }).then(() => { void refresh(); setNotice('다음에 또 만나요.'); }).catch(err => setNotice(err.message)); } else setPanel('join'); }}>{event?.me ? <><span>{event.me.nickname}</span><LogOut size={14} /></> : <>참여하기<ArrowRight size={15} /></>}</button>
+      <button className="header-join" aria-label={`${event?.me?.nickname} 계정에서 나가기`} onClick={() => { void logout(); }}><span>{event?.me?.nickname}</span><LogOut size={14} /></button></> : null}
     </header>
 
     <section className="winter-scene" id="main-content" aria-labelledby="event-title">
@@ -95,30 +125,35 @@ export default function Home() {
         <h1 id="event-title">마음을 걸어두는 밤</h1>
         <p className="hero-description">한 해의 고마움을 트리에 남겨주세요</p>
       </div>
-      <div className="tree-interaction" aria-label="편지 트리">
-        {event?.ornaments.map((ornament, index) => <button key={ornament.id} className="tree-ornament" style={ornamentPosition(index, event.ornaments.length)} onClick={() => { void read(ornament.id); }} aria-label={`${ornamentNames[ornament.ornament]} 편지 열기`}><OrnamentIcon kind={ornament.ornament} /></button>)}
-        {!event?.ornaments.length && <div className="empty-tree-note"><span className="note-thread" /><PenLine size={15} /><span>첫 번째 마음을<br />기다리고 있어요</span></div>}
-      </div>
-      <div className="scene-side scene-side-left"><span>함께 채우는 트리</span><div className="side-stroke" /><p>우리의 한 해가<br />한 그루의 추억으로</p></div>
-      <div className="scene-side scene-side-right"><span className="side-date">12<span>/</span>19</span><span>편지 쓰는 시간</span><p>19:00 — 22:00</p><button onClick={() => setPanel('info')}>행사 안내<ChevronRight size={14} /></button></div>
-      <div className="hero-bottom">
-        <div className={`phase-pill ${phase === 'writing' || phase === 'revealed' ? 'phase-live' : ''}`}><span />{phaseText[phase]}</div>
-        <div className="heart-count">{event ? <>모인 편지 <strong>{event.stats.letters}</strong>장</> : '편지를 모으고 있어요'}</div>
-        <button className="write-button" onClick={() => open('compose')} disabled={phase === 'expired'}><PenLine size={18} />{phase === 'expired' ? '편지함이 닫혔어요' : '편지 쓰기'}<ArrowRight size={18} /></button>
-        <p className="reveal-note"><LockKeyhole size={12} />편지는 22:00 이후 다 함께 열어봐요</p>
-        {error ? <p className="connection-note" role="status">{error}<button onClick={() => { void refresh(); }}>다시 연결</button></p> : null}
-      </div>
-
+      {isParticipant ? <>
+        <div className="tree-interaction" aria-label="편지 트리">
+          {event?.ornaments.map((ornament, index) => <button key={ornament.id} className="tree-ornament" style={ornamentPosition(index, event.ornaments.length)} onClick={() => { void read(ornament.id); }} aria-label={`${ornamentNames[ornament.ornament]} 편지 열기`}><OrnamentIcon kind={ornament.ornament} /></button>)}
+          {!event?.ornaments.length && <div className="empty-tree-note"><span className="note-thread" /><PenLine size={15} /><span>첫 번째 마음을<br />기다리고 있어요</span></div>}
+        </div>
+        <div className="scene-side scene-side-left"><span>함께 채우는 트리</span><div className="side-stroke" /><p>우리의 한 해가<br />한 그루의 추억으로</p></div>
+        <div className="scene-side scene-side-right"><span className="side-date">12<span>/</span>19</span><span>편지 쓰는 시간</span><p>19:00 — 22:00</p><button onClick={() => setPanel('info')}>행사 안내<ChevronRight size={14} /></button></div>
+        <div className="hero-bottom">
+          <div className={`phase-pill ${phase === 'writing' || phase === 'revealed' ? 'phase-live' : ''}`}><span />{phaseText[phase]}</div>
+          <div className="heart-count">{event ? <>모인 편지 <strong>{event.stats.letters}</strong>장</> : '편지를 모으고 있어요'}</div>
+          <button className="write-button" onClick={() => open('compose')} disabled={phase === 'expired'}><PenLine size={18} />{phase === 'expired' ? '편지함이 닫혔어요' : '편지 쓰기'}<ArrowRight size={18} /></button>
+          <p className="reveal-note"><LockKeyhole size={12} />편지는 22:00 이후 다 함께 열어봐요</p>
+          {error ? <p className="connection-note" role="status">{error}<button onClick={() => { void refresh(); }}>다시 연결</button></p> : null}
+        </div>
+      </> : <div className="entry-action">
+        <button className="participate-button" onClick={() => setPanel('join')} disabled={phase === 'expired'}>참여하기<ArrowRight size={18} /></button>
+        {phase === 'expired' ? <p className="entry-note">편지 열람이 종료됐어요</p> : null}
+        {error ? <p className="entry-note entry-error" role="status">{error}</p> : null}
+      </div>}
     </section>
 
-    <footer className="site-footer"><span>함께여서 더 따뜻했던 우리의 2026</span><div><button onClick={() => setPanel('info')}>이용 안내</button><Link href="/stage">TV·행사장 화면</Link>{event?.isAdmin ? <Link href="/admin">운영</Link> : null}<span>KCC 63</span></div></footer>
+    {isParticipant ? <footer className="site-footer"><span>함께여서 더 따뜻했던 우리의 2026</span><div><button onClick={() => setPanel('info')}>이용 안내</button><Link href="/stage">TV·행사장 화면</Link>{event?.isAdmin ? <Link href="/admin">운영</Link> : null}<span>KCC 63</span></div></footer> : null}
     {notice ? <div className="toast" role="status">{notice}</div> : null}
-    {panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={async () => { await refresh(); setPanel(null); setNotice('우리의 트리에 오신 걸 환영해요.'); }} /> : null}
-    {panel === 'compose' ? <ComposeModal editing={editing} canWrite={phase === 'writing'} onClose={() => setPanel(null)} onSuccess={async () => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : '트리에 마음 하나를 걸었어요.'); }} /> : null}
-    {panel === 'mine' || panel === 'inbox' ? <LettersModal mode={panel} phase={phase} expiresAt={event?.expiresAt ?? null} onClose={() => setPanel(null)} onRead={letter => { void read(letter.id); }} onEdit={letter => { setEditing(letter); setPanel('compose'); }} onDeleted={() => { void refresh(); }} /> : null}
-    {panel === 'letter' && selected ? <Modal title="트리에 도착한 마음" onClose={() => setPanel(null)}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '당신에게만 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p><span className="letter-signature">마음을 담아, 익명의 누군가가</span></div></Modal> : null}
-    {panel === 'demo' ? <Modal title="럭키드로우 체험" onClose={() => setPanel(null)} wide><p className="modal-intro demo-intro">가상의 닉네임으로 미리 보는 연출이며, 실제 추첨에는 영향을 주지 않아요.</p><Pinball entrants={demoTickets} winners={demoWinners} autoStart /></Modal> : null}
-    {panel === 'info' ? <InfoModal onClose={() => setPanel(null)} /> : null}
+    {panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={async me => { authGeneration.current += 1; if (viewRef.current && viewRef.current.phase !== 'expired') { const next = { ...viewRef.current, me }; viewRef.current = next; setEvent(next); } setPanel(null); setNotice('우리의 트리에 오신 걸 환영해요.'); await refresh(); }} /> : null}
+    {isParticipant && panel === 'compose' ? <ComposeModal editing={editing} canWrite={phase === 'writing'} onClose={() => setPanel(null)} onSuccess={async () => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : '트리에 마음 하나를 걸었어요.'); }} /> : null}
+    {isParticipant && (panel === 'mine' || panel === 'inbox') ? <LettersModal mode={panel} phase={phase} expiresAt={event?.expiresAt ?? null} onClose={() => setPanel(null)} onRead={letter => { void read(letter.id); }} onEdit={letter => { setEditing(letter); setPanel('compose'); }} onDeleted={() => { void refresh(); }} /> : null}
+    {isParticipant && panel === 'letter' && selected ? <Modal title="트리에 도착한 마음" onClose={() => setPanel(null)}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '당신에게만 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p><span className="letter-signature">마음을 담아, 익명의 누군가가</span></div></Modal> : null}
+    {isParticipant && panel === 'demo' ? <Modal title="럭키드로우 체험" onClose={() => setPanel(null)} wide><p className="modal-intro demo-intro">가상의 닉네임으로 미리 보는 연출이며, 실제 추첨에는 영향을 주지 않아요.</p><Pinball entrants={demoTickets} winners={demoWinners} autoStart /></Modal> : null}
+    {isParticipant && panel === 'info' ? <InfoModal onClose={() => setPanel(null)} /> : null}
   </main>;
 }
 
