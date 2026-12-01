@@ -19,6 +19,6 @@ export default function StageAtmosphere() {
       <img className={styles.image} data-santa-image src="/santa-sleigh.webp" alt="" width="2172" height="724" />
     </div>
   </div>{open ? <Modal title="제작자의 편지" className={`creator-letter-modal ${styles.letterModal}`} onClose={closeLetter}>
-    <div className={`letter-paper ${styles.letterPaper}`}><p>메리 케리스마스</p><span className={`letter-signature ${styles.signature}`}>63대 KCC 성대 지부장 박주선 (제작자)</span></div>
+    <div className={`letter-paper ${styles.letterPaper}`}><p>메리 케리스마스</p><span className={`letter-signature ${styles.signature}`}>63대 KCC 성대 지부장 박주선</span></div>
   </Modal> : null}</>;
 }
