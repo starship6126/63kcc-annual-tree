@@ -244,51 +244,60 @@ describe('letter ownership and publication authorization', () => {
 
 describe('one-person-one-ball lucky draw', () => {
   it.each([[true, false, 'writing'], [false, false, 'closed'], [true, true, 'revealed'], [false, true, 'revealed']] as const)(
-    'starts a registered-account race with writingOpen=%s readingOpen=%s without changing phase %s', (writingOpen, readingOpen, expectedPhase) => {
-      const state = fixture(4); state.writingOpen = writingOpen; state.readingOpen = readingOpen;
+    'starts an eligible-writer race with writingOpen=%s readingOpen=%s without changing phase %s', (writingOpen, readingOpen, expectedPhase) => {
+      const state = fixture(4); write(state, 0); write(state, 1, 3); write(state, 2, 3); state.writingOpen = writingOpen; state.readingOpen = readingOpen;
       const before = structuredClone(state);
       const draw = drawWinners(state, OPEN);
       expect(draw).toMatchObject({ status: 'running', winners: [], engineVersion: 1 });
-      expect(draw.entrants.map(ticket => ticket.id)).toEqual(state.participants.map(member => member.ticketId));
-      expect(draw.entrants.every(ticket => ticket.ornament === 'bauble')).toBe(true);
+      expect(draw.entrants.map(ticket => ticket.id)).toEqual(state.participants.slice(0, 3).map(member => member.ticketId));
+      expect(draw.entrants.every(ticket => ticket.ornament === 'star')).toBe(true);
       expect(phase(state, OPEN)).toBe(expectedPhase);
       expect(state).toEqual({ ...before, draw });
       expect(drawWinners(state, OPEN + 1000)).toBe(draw);
       expect(state.writingOpen).toBe(writingOpen); expect(state.readingOpen).toBe(readingOpen); expect(state.revealedAt).toBe(before.revealedAt);
     },
   );
-  it('includes every admitted participant once regardless of letter count, visibility or no letters', () => {
+  it('includes each active public or private author once while excluding hidden-only, recipient-only and orphan authors', () => {
     const state = fixture(5);
     write(state, 0); write(state, 0, 1); write(state, 0, 2);
     write(state, 1, 2); write(state, 2);
     write(state, 3).hidden = true;
+    write(state, 0, 4);
+    state.letters.push({ id: 'orphan-letter', authorId: 'missing-account', body: '이전 개인 편지', ornament: 'heart', recipientId: state.participants[4].id, createdAt: new Date(OPEN).toISOString(), hidden: false });
     const tickets = eligibleTickets(state);
-    expect(tickets.map(t => t.id)).toEqual(state.participants.map(p => p.ticketId));
+    expect(tickets.map(t => t.id)).toEqual(state.participants.slice(0, 3).map(p => p.ticketId));
     expect(tickets.every(t => !state.participants.some(p => p.id === t.id))).toBe(true);
-    expect(tickets).toHaveLength(5);
-    expect(tickets.map(t => t.realName)).toEqual(state.participants.map(p => p.realName));
-    expect(tickets.map(t => t.ornament)).toEqual(['star', 'star', 'star', 'bauble', 'bauble']);
+    expect(tickets).toHaveLength(3);
+    expect(tickets.map(t => t.realName)).toEqual(state.participants.slice(0, 3).map(p => p.realName));
+    expect(tickets.map(t => t.ornament)).toEqual(['star', 'star', 'star']);
     expect(tickets.every(t => !('codeHash' in t) && !('body' in t) && t.nickname === t.realName)).toBe(true);
   });
 
-  it.each([0, 1, 2])('requires at least three registered accounts when only %i have joined', count => {
-    const state = fixture(count); const before = structuredClone(state);
+  it.each([0, 1, 2])('requires at least three eligible authors when only %i have written despite five registered accounts', count => {
+    const state = fixture(5); for (let index = 0; index < count; index++) write(state, index); const before = structuredClone(state);
+    expect(eventView(state, null, false, OPEN).stats).toMatchObject({ participants: 5, eligible: count });
     status(() => drawWinners(state, OPEN), 400);
     status(() => drawWinners(state, CLOSE), 400);
     expect(state).toEqual(before);
   });
 
   it('rejects an expired event even when enough accounts exist and reading has not opened', () => {
-    const state = fixture(3); state.expired = true; const before = structuredClone(state);
+    const state = fixture(3); for (let index = 0; index < 3; index++) write(state, index); state.expired = true; const before = structuredClone(state);
     status(() => drawWinners(state, OPEN), 410); expect(state).toEqual(before);
   });
 
-  it('starts a race for three admitted participants who have never submitted a letter', () => {
+  it('excludes admitted participants who have never submitted a letter', () => {
     const state = fixture(3);
-    expect(eventView(state, null, false).stats).toMatchObject({ letters: 0, participants: 3, eligible: 3 });
-    expect(drawWinners(state, CLOSE).entrants).toEqual(state.participants.map(member => ({
-      id: member.ticketId, realName: member.realName, nickname: member.realName, ornament: 'bauble',
-    })));
+    expect(eventView(state, null, false).stats).toMatchObject({ letters: 0, participants: 3, eligible: 0 });
+    expect(eligibleTickets(state)).toEqual([]); status(() => drawWinners(state, CLOSE), 400);
+  });
+
+  it('counts private-only writers for one ball each without putting their private letters or count on the tree', () => {
+    const state = fixture(4); for (let index = 0; index < 3; index++) write(state, index, 3); write(state, 0, 3);
+    expect(eventView(state, null, false)).toMatchObject({ ornaments: [], stats: { letters: 0, participants: 4, eligible: 3 } });
+    const draw = drawWinners(state, OPEN);
+    expect(draw.entrants.map(ticket => ticket.id)).toEqual(state.participants.slice(0, 3).map(member => member.ticketId));
+    expect(new Set(draw.entrants.map(ticket => ticket.id)).size).toBe(3);
   });
 
   it('uses the first non-hidden chosen ornament even when that letter is private', () => {
@@ -296,19 +305,34 @@ describe('one-person-one-ball lucky draw', () => {
     const hidden = saveLetter(state, author, { body: '숨긴 편지', ornament: 'heart' }); hidden.hidden = true;
     saveLetter(state, author, { body: '개인 편지', ornament: 'bell', recipientId: state.participants[1].id });
     saveLetter(state, author, { body: '공개 편지', ornament: 'gift' });
-    expect(eligibleTickets(state).map(ticket => ticket.ornament)).toEqual(['bell', 'bauble', 'bauble']);
+    expect(eligibleTickets(state).map(ticket => ticket.ornament)).toEqual(['bell']);
+    hidden.hidden = false; expect(eligibleTickets(state).map(ticket => ticket.ornament)).toEqual(['heart']);
   });
 
-  it('keeps admission eligibility after hiding or deleting all letters and preserves a saved draw snapshot', () => {
-    const state = fixture(3); const letter = write(state, 0);
+  it('removes an author after the final letter is hidden or deleted and restores eligibility after unhide or a new letter', () => {
+    const state = fixture(3); const letter = write(state, 0); write(state, 1, 2);
+    expect(eligibleTickets(state).map(ticket => ticket.id)).toEqual(state.participants.slice(0, 2).map(member => member.ticketId));
     letter.hidden = true;
-    expect(eligibleTickets(state)).toHaveLength(3);
-    expect(eligibleTickets(state)[0].ornament).toBe('bauble');
+    expect(eligibleTickets(state).map(ticket => ticket.id)).toEqual([state.participants[1].ticketId]);
+    letter.hidden = false; expect(eligibleTickets(state)).toHaveLength(2);
     removeLetter(state, state.participants[0].id, letter.id);
-    reveal(state, CLOSE); const draw = structuredClone(drawWinners(state, CLOSE));
-    setWritingOpen(state, true); write(state, 0);
-    expect(state.draw).toEqual(draw);
-    expect(eligibleTickets(state)[0].ornament).toBe('star');
+    expect(eligibleTickets(state).map(ticket => ticket.id)).toEqual([state.participants[1].ticketId]);
+    write(state, 0, 2); expect(eligibleTickets(state)).toHaveLength(2);
+    expect(eventView(state, null, false)).toMatchObject({ ornaments: [], stats: { letters: 0, eligible: 2 } });
+  });
+
+  it('preserves running and completed snapshots when current author eligibility changes after the race starts', () => {
+    const state = fixture(4); const first = write(state, 0); const second = write(state, 1, 0); const third = write(state, 2);
+    const running = drawWinners(state, OPEN); const before = structuredClone(running);
+    first.hidden = true; removeLetter(state, state.participants[1].id, second.id, OPEN); write(state, 3, 2);
+    expect(eligibleTickets(state).map(ticket => ticket.id)).toEqual(state.participants.slice(2).map(member => member.ticketId));
+    expect(eventView(state, null, false, OPEN).stats.eligible).toBe(2); expect(state.draw).toEqual(before);
+    expect(drawWinners(state, OPEN + 1000)).toBe(running);
+    const complete = finishDraw(state, OPEN + 30_000); const completedBefore = structuredClone(complete);
+    expect(complete.entrants).toEqual(before.entrants); expect(complete.seed).toBe(before.seed);
+    removeLetter(state, state.participants[2].id, third.id, OPEN);
+    expect(eventView(state, null, false, OPEN).stats.eligible).toBe(1);
+    expect(drawWinners(state, OPEN + 31_000)).toBe(complete); expect(state.draw).toEqual(completedBefore);
   });
 
   it('starts an immutable race without picking winners, then persists its first three arrivals', () => {
@@ -356,6 +380,8 @@ describe('one-person-one-ball lucky draw', () => {
     const entrants = eligibleTickets(state);
     const legacy = { entrants, winners: [...entrants].reverse(), drawnAt: new Date(CLOSE).toISOString() };
     state.draw = legacy;
+    state.letters = [];
+    expect(eligibleTickets(state)).toEqual([]);
     expect(finishDraw(state, CLOSE + 30000)).toBe(legacy);
     expect(drawWinners(state, CLOSE + 30000)).toBe(legacy);
     state.draw = { ...legacy, winners: [], seed: 'broken', engineVersion: 99 as 1, status: 'running' };
@@ -456,7 +482,7 @@ describe('public event metadata and throttle windows', () => {
   it('omits private letters entirely from public metadata while preserving their draw eligibility', () => {
     const state = fixture(); write(state, 0, 1, '절대누출금지'); write(state, 2).hidden = true;
     const view = eventView(state, null, false, OPEN);
-    expect(view.stats).toEqual({ letters: 0, participants: 4, eligible: 4 });
+    expect(view.stats).toEqual({ letters: 0, participants: 4, eligible: 1 });
     expect(view.ornaments).toEqual([]); expect(view.inboxCount).toBe(0);
     expect(view.me).toBeNull(); expect(view.isAdmin).toBe(false);
     expect(view.revealedAt).toBeNull(); expect(view.expiresAt).toBeNull();

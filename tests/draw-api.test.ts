@@ -31,14 +31,14 @@ import { GET } from '../app/api/[...path]/route';
 
 const HOST = 'https://kcc.example';
 const operator = () => `kcc_admin=${signSession('operator', 'admin')}`;
-const attendee = () => `kcc_member=${signSession(memory.state!.participants[0].id, 'member')}`;
-async function request(path: string, options: { method?: 'GET' | 'POST'; cookie?: string; input?: unknown; origin?: string | null } = {}) {
+const attendee = (index = 0) => `kcc_member=${signSession(memory.state!.participants[index].id, 'member')}`;
+async function request(path: string, options: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; cookie?: string; input?: unknown; origin?: string | null } = {}) {
   const method = options.method || 'GET';
   const headers: Record<string, string> = {};
   if (options.cookie) headers.cookie = options.cookie;
   if (method !== 'GET' && options.origin !== null) headers.origin = options.origin || HOST;
-  const req = new NextRequest(`${HOST}/api/${path}`, { method, headers, ...(method === 'POST' ? { body: JSON.stringify(options.input ?? {}) } : {}) });
-  const response = await GET(req, { params: Promise.resolve({ path: path.split('/') }) });
+  const req = new NextRequest(`${HOST}/api/${path}`, { method, headers, ...(method !== 'GET' ? { body: JSON.stringify(options.input ?? {}) } : {}) });
+  const response = await GET(req, { params: Promise.resolve({ path: path.split('?')[0].split('/') }) });
   return { status: response.status, data: await response.json(), response };
 }
 const start = (input: unknown = {}) => request('admin/draw', { method: 'POST', cookie: operator(), input });
@@ -55,8 +55,10 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('server-authoritative finish-line race protocol', () => {
-  it.each([true, false])('starts an actual account-based race with writingOpen=%s before reading opens and preserves both settings', async writingOpen => {
-    memory.state = fixture(4); memory.state.writingOpen = writingOpen;
+  it.each([true, false])('starts an actual writer-based race with writingOpen=%s before reading opens and preserves both settings', async writingOpen => {
+    memory.state = fixture(4);
+    for (let index = 0; index < 4; index++) write(memory.state, index);
+    memory.state.writingOpen = writingOpen;
     const before = structuredClone(memory.state);
     for (const cookie of [undefined, attendee()]) expect((await request('admin/draw', { method: 'POST', cookie })).status).toBe(401);
     for (const origin of [null, 'https://attacker.example']) expect((await request('admin/draw', { method: 'POST', cookie: operator(), origin })).status).toBe(403);
@@ -75,14 +77,57 @@ describe('server-authoritative finish-line race protocol', () => {
     expect((await start()).data.draw).toEqual(completed.data.draw);
   });
 
-  it.each([0, 1, 2])('rejects a fresh official race with only %i registered accounts and does not change settings', async count => {
-    memory.state = fixture(count); const before = structuredClone(memory.state);
+  it.each([0, 1, 2])('rejects a fresh official race with only %i registered writers and does not change settings', async count => {
+    memory.state = fixture(4); for (let index = 0; index < count; index++) write(memory.state, index);
+    const before = structuredClone(memory.state);
     expect((await start()).status).toBe(400); expect(memory.state).toEqual(before); expect(memory.writes).toBe(0);
   });
 
   it('refuses to start an official race after event erasure without reviving participants', async () => {
     eraseEvent(memory.state!); const before = structuredClone(memory.state);
     expect((await start()).status).toBe(410); expect(memory.state).toEqual(before); expect(memory.writes).toBe(0);
+  });
+
+  it('admits only actual public or private writers, deduplicates their letters, and keeps saved entrants after live eligibility changes', async () => {
+    memory.state = fixture(6); memory.version = 0; memory.writes = 0;
+    const empty = await request('event');
+    expect(empty.data.stats).toEqual({ letters: 0, participants: 6, eligible: 0 });
+    expect((await start()).status).toBe(400); expect(memory.state.draw).toBeNull(); expect(memory.writes).toBe(0);
+    const send = async (author: number, body: string, ornament: string, recipient: number | null = null) => {
+      const response = await request('letters', { method: 'POST', cookie: attendee(author), input: { body, ornament, recipientId: recipient === null ? null : memory.state!.participants[recipient].id } });
+      expect(response.status).toBe(201); return response.data.letter.id as string;
+    };
+    const publicId = await send(0, 'PUBLIC-WRITER', 'heart');
+    const extraId = await send(0, 'PRIVATE-EXTRA', 'gift', 1);
+    const hiddenId = await send(2, 'HIDDEN-WRITER', 'star');
+    expect((await request(`admin/letters/${hiddenId}`, { method: 'PATCH', cookie: operator(), input: { hidden: true } })).status).toBe(200);
+    const firstPrivateId = await send(3, 'PRIVATE-WRITER-ONE', 'bell', 1);
+    const secondPrivateId = await send(5, 'PRIVATE-WRITER-TWO', 'snow', 1);
+    const beforeDraw = await request('event');
+    expect(beforeDraw.data.stats).toEqual({ letters: 1, participants: 6, eligible: 3 });
+    expect((await request('admin', { cookie: operator() })).data.event.stats).toEqual(beforeDraw.data.stats);
+    expect(beforeDraw.data.ornaments).toEqual([{ id: publicId, ornament: 'heart', slot: 0, nickname: '별명0' }]);
+    for (const value of [extraId, firstPrivateId, secondPrivateId, 'PRIVATE-EXTRA', 'PRIVATE-WRITER-ONE', 'PRIVATE-WRITER-TWO']) expect(JSON.stringify(beforeDraw.data)).not.toContain(value);
+    const recipient = await request('event', { cookie: attendee(1) }); expect(recipient.data.inboxCount).toBe(3); expect(recipient.data.stats.eligible).toBe(3);
+    const started = await start(); expect(started.status).toBe(200);
+    const expectedIds = [0, 3, 5].map(index => memory.state!.participants[index].ticketId);
+    expect(started.data.draw.entrants.map((ticket: { id: string }) => ticket.id)).toEqual(expectedIds);
+    expect(started.data.draw.entrants.map((ticket: { ornament: string }) => ticket.ornament)).toEqual(['heart', 'bell', 'snow']);
+    expect(new Set(started.data.draw.entrants.map((ticket: { id: string }) => ticket.id)).size).toBe(3);
+    const snapshot = structuredClone(memory.state!.draw);
+    for (const id of [publicId, extraId]) expect((await request(`letters/${id}`, { method: 'DELETE', cookie: attendee(0) })).status).toBe(200);
+    const privateOperator = `${operator()}; kcc_private_admin=${signSession('operator', 'private-admin')}`;
+    expect((await request(`admin/letters/${firstPrivateId}`, { method: 'PATCH', cookie: privateOperator, input: { hidden: true } })).status).toBe(200);
+    expect((await request(`letters/${secondPrivateId}`, { method: 'DELETE', cookie: attendee(5) })).status).toBe(200);
+    const live = await request('event'); expect(live.data.stats).toEqual({ letters: 0, participants: 6, eligible: 0 });
+    expect(live.data.draw).toEqual(snapshot); expect((await start()).data.draw).toEqual(snapshot);
+    vi.setSystemTime(OPEN + 30_000);
+    const completed = await request('event'); expect(completed.data.draw.status).toBe('complete');
+    expect(completed.data.draw.entrants).toEqual(snapshot!.entrants);
+    expect(completed.data.draw.winners).toHaveLength(3);
+    expect(completed.data.draw.winners.every((ticket: { id: string }) => expectedIds.includes(ticket.id))).toBe(true);
+    expect((await start()).data.draw).toEqual(completed.data.draw);
+    expect(memory.state!.draw).toEqual(completed.data.draw);
   });
 
   it('starts one seeded race with one entrant per person and no preselected winners, ignoring client controls', async () => {

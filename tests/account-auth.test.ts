@@ -118,7 +118,7 @@ describe('account passwords and session migration', () => {
 
   it('sets a legacy password once while preserving account IDs, codes, letters, slots and draw history', () => {
     const state = fixture(); const member = state.participants[0]; const oldSubject = memberSessionSubject(member);
-    write(state, 0); write(state, 1, 0); reveal(state, OPEN); drawWinners(state, OPEN); const before = structuredClone(state);
+    write(state, 0); write(state, 1, 0); write(state, 2); reveal(state, OPEN); drawWinners(state, OPEN); const before = structuredClone(state);
     expect(memberForSession(state, oldSubject)).toBe(member);
     const changed = setAccountPassword(state, member.id, undefined, 'new-prepared-hash', undefined);
     expect(changed).toBe(member); expect(changed.sessionToken).toEqual(expect.any(String)); expect(changed.sessionToken).not.toBe(oldSubject);

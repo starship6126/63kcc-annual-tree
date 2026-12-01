@@ -203,7 +203,7 @@ describe('write endpoints and safe errors', () => {
     expect(release.res.status).toBe(200);
     expect(memory.start).not.toHaveBeenCalled(); expect(release.data.expiresAt).toBeNull();
     const draw = await request('admin/draw', { method: 'POST', cookie: adminCookie });
-    expect(draw.data.draw.entrants).toHaveLength(4); expect(draw.data.draw.entrants.map((ticket: { id: string }) => ticket.id)).toEqual(state.participants.map(participant => participant.ticketId)); expect(draw.data.draw.winners).toEqual([]);
+    expect(draw.data.draw.entrants).toHaveLength(3); expect(draw.data.draw.entrants.map((ticket: { id: string }) => ticket.id)).toEqual(state.participants.slice(0, 3).map(participant => participant.ticketId)); expect(draw.data.draw.winners).toEqual([]);
     expect(draw.data.draw.status).toBe('running');
     expect((await request('admin/draw', { method: 'POST', cookie: adminCookie })).data).toEqual(draw.data);
     vi.setSystemTime(OPEN + 30_000);
