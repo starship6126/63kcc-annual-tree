@@ -1,4 +1,8 @@
 .atmosphere {
+  --moon-top: clamp(56px, 7vh, 120px);
+  --moon-x: 32%;
+  --moon-size: clamp(76px, 9vmin, 128px);
+  --santa-width: min(clamp(150px, 16.5vw, 375px), 18vh);
   position: absolute;
   inset: 0;
   z-index: 1;
@@ -20,10 +24,10 @@
   position: absolute;
   z-index: 0;
   display: block;
-  top: clamp(56px, 7vh, 120px);
-  left: 32%;
-  width: clamp(76px, 9vmin, 128px);
-  aspect-ratio: 1;
+  top: var(--moon-top);
+  left: var(--moon-x);
+  width: var(--moon-size);
+  height: var(--moon-size);
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -59,9 +63,10 @@
 .flight {
   position: absolute;
   z-index: 1;
-  top: 6vh;
+  top: calc(var(--moon-top) + var(--moon-size) / 2 - var(--santa-width) / 6);
   left: 0;
-  width: min(clamp(150px, 16.5vw, 375px), 18vh);
+  width: var(--santa-width);
+  height: calc(var(--santa-width) / 3);
   pointer-events: none;
   animation: cross 78s linear -22s infinite;
   will-change: transform;
@@ -70,10 +75,10 @@
 .image {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+  object-fit: contain;
   opacity: 1;
   filter: drop-shadow(0 0 2px rgba(248, 224, 176, .5));
-  animation: float 12s ease-in-out -3s infinite;
 }
 
 @keyframes cross {
@@ -81,32 +86,26 @@
   to { transform: translate3d(calc(100vw + 2vw), 0, 0); }
 }
 
-@keyframes float {
-  0%, 100% { transform: translateY(-.25vh); }
-  50% { transform: translateY(.25vh); }
-}
-
 /* The phone header has a clear sky gap between its logo and account controls. */
 @media (max-aspect-ratio: 4 / 5) {
-  .moon {
-    top: 4px;
-    left: 24vw;
-    width: clamp(44px, 14vw, 60px);
+  .atmosphere {
+    --moon-top: 4px;
+    --moon-x: 24vw;
+    --moon-size: clamp(44px, 14vw, 60px);
   }
 }
 
 @media (max-height: 500px) and (min-aspect-ratio: 4 / 5) {
-  .moon {
-    top: 12px;
-    left: 28%;
-    width: clamp(44px, 12vh, 60px);
+  .atmosphere {
+    --moon-top: 12px;
+    --moon-x: 28%;
+    --moon-size: clamp(44px, 12vh, 60px);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .flight {
     left: 8%;
-    top: 10%;
     animation: none;
     transform: none;
     will-change: auto;
