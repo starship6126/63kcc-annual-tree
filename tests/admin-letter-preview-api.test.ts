@@ -36,7 +36,7 @@ function privateLetter() {
   const letter = saveLetter(state, state.participants[0].id, {
     body: 'MODERATION-PRIVATE-BODY', ornament: 'heart', recipientId: state.participants[1].id, senderVisibility: 'named',
   }, undefined, OPEN);
-  Object.assign(letter, { operatorReadable: true, senderName: 'STORED-FORGED-NAME', nickname: 'STORED-FORGED-NICKNAME' });
+  Object.assign(letter, { operatorReadable: true, senderName: 'STORED-FORGED-NAME', recipientName: 'STORED-FORGED-RECIPIENT', nickname: 'STORED-FORGED-NICKNAME' });
   return letter;
 }
 const preview = (id: string, cookie = operator()) => request(`admin/letters/${id}`, { cookie });
@@ -71,7 +71,9 @@ describe('explicit single-letter operator moderation preview', () => {
     const adminList = await request('admin', { cookie: operator() });
     const entry = adminList.data.letters.find((entry: { id: string }) => entry.id === letter.id);
     expect(entry.body).toBe('');
-    for (const field of ['senderName', 'senderVisibility', 'authorId', 'nickname', 'operatorReadable']) expect(entry).not.toHaveProperty(field);
+    expect(entry).toMatchObject({ senderName: state.participants[0].realName, recipientName: state.participants[1].realName, recipientId: 'private' });
+    for (const field of ['senderVisibility', 'authorId', 'nickname', 'operatorReadable']) expect(entry).not.toHaveProperty(field);
+    expect(JSON.stringify(entry)).not.toContain('STORED-FORGED');
   });
 
   it('requires the actual operator session before reading state, regardless of member identity', async () => {
@@ -137,6 +139,9 @@ describe('explicit single-letter operator moderation preview', () => {
     const result = await preview(publicLetter.id);
     expect(result.data).toEqual({ letter: { id: publicLetter.id, body: publicLetter.body, ornament: 'star', recipientId: null, createdAt: publicLetter.createdAt, hidden: false } });
     expect(JSON.stringify(result.data)).not.toContain(second.body);
+    const adminList = await request('admin', { cookie: operator() });
+    const publicEntry = adminList.data.letters.find((entry: { id: string }) => entry.id === publicLetter.id);
+    for (const field of ['senderName', 'recipientName', 'authorId']) expect(publicEntry).not.toHaveProperty(field);
     for (const path of ['admin/letters', 'admin/letters?mode=all', `admin/letters/${publicLetter.id}/all`]) {
       const bulk = await request(path, { cookie: operator() });
       expect(bulk.status).toBe(404); expect(JSON.stringify(bulk.data)).not.toContain(second.body);

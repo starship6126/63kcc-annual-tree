@@ -416,11 +416,11 @@ describe('private-letter sender choice', () => {
 });
 
 describe('public event metadata and throttle windows', () => {
-  it('shows only ornament IDs/styles before publication, with no private message or identity fields', () => {
+  it('omits private letters entirely from public metadata while preserving their draw eligibility', () => {
     const state = fixture(); write(state, 0, 1, '절대누출금지'); write(state, 2).hidden = true;
     const view = eventView(state, null, false, OPEN);
-    expect(view.stats).toEqual({ letters: 1, participants: 4, eligible: 1 });
-    expect(view.ornaments).toEqual([{ id: state.letters[0].id, ornament: 'star' }]);
+    expect(view.stats).toEqual({ letters: 0, participants: 4, eligible: 1 });
+    expect(view.ornaments).toEqual([]); expect(view.inboxCount).toBe(0);
     expect(view.me).toBeNull(); expect(view.isAdmin).toBe(false);
     expect(view.revealedAt).toBeNull(); expect(view.expiresAt).toBeNull();
     for (const value of ['절대누출금지', '실명0', '실명1', '별명0', 'code-0', 'authorId', 'recipientId', 'codeHash', 'nicknameKey']) expect(JSON.stringify(view)).not.toContain(value);

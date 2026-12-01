@@ -148,7 +148,7 @@ describe('manual organizer controls through actual route transactions', () => {
     expect((await request('letters?mode=mine', { cookie: participantCookie })).status).toBe(410);
   });
 
-  it('never exposes private bodies to management, including old operator-readable records', async () => {
+  it('keeps private bodies redacted in management lists, including old operator-readable records', async () => {
     const recipientId = memory.state!.participants[1].id;
     const created = await letter('수신자전용개인본문', { recipientId, senderVisibility: 'named' }); expect(created.status).toBe(201);
     const legacy = write(memory.state!, 0, 1, '기존보호개인본문'); Object.assign(legacy, { operatorReadable: true });
@@ -157,7 +157,8 @@ describe('manual organizer controls through actual route transactions', () => {
     for (const id of [created.body.letter.id, legacy.id]) {
       const entry = before.body.letters.find((entry: { id: string }) => entry.id === id);
       expect(entry.body).toBe('');
-      for (const key of ['operatorReadable', 'senderVisibility', 'senderName', 'authorId']) expect(entry).not.toHaveProperty(key);
+      expect(entry).toMatchObject({ senderName: '실명0', recipientName: '실명1', recipientId: 'private' });
+      for (const key of ['operatorReadable', 'senderVisibility', 'authorId']) expect(entry).not.toHaveProperty(key);
     }
     expect(before.body.letters.some((entry: { body: string }) => entry.body === '공개전전체본문')).toBe(false);
     expect((await request(`letters/${created.body.letter.id}`, { cookie: attendee(1) })).status).toBe(403);

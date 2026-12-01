@@ -220,18 +220,20 @@ export function finishDraw(state: State, now = Date.now()): Draw {
 export function eventView(state: State, memberId: string | null, isAdmin: boolean, now = Date.now()): EventView {
   const currentPhase = phase(state, now);
   const alive = currentPhase !== 'expired';
-  const letters = alive ? state.letters.filter(l => !l.hidden) : [];
+  const letters = alive ? state.letters.filter(l => !l.hidden && l.recipientId === null) : [];
+  const currentMember = alive ? state.participants.find(p => p.id === memberId) : undefined;
+  const inboxCount = currentMember ? state.letters.filter(l => !l.hidden && l.recipientId === currentMember.id).length : 0;
   const nicknames = new Map(state.participants.map(p => [p.id, p.nickname]));
   return { phase: currentPhase, writingOpen: isWritingOpen(state), readingOpen: isReadingOpen(state), opensAt: OPENS_AT, closesAt: CLOSES_AT, revealedAt: state.revealedAt,
-    expiresAt: null,
+    expiresAt: null, inboxCount,
     stats: { letters: letters.length, participants: alive ? state.participants.length : 0, eligible: alive ? eligibleTickets(state).length : 0 },
     ornaments: letters.map(l => {
-      // A private ornament shares its ID with the recipient's letter. Labelling it
-      // would reveal the anonymous sender, even without publishing the body.
-      const nickname = l.recipientId === null ? nicknames.get(l.authorId) : undefined;
+      // Public ornaments show registered nicknames. Private letters never enter
+      // this projection, regardless of who is viewing the tree.
+      const nickname = nicknames.get(l.authorId);
       return { id: l.id, ornament: l.ornament, ...(nickname ? { nickname } : {}) };
     }),
-    me: alive ? safeMember(state.participants.find(p => p.id === memberId)) : null, isAdmin, draw: alive && state.draw ? safeDraw(state, state.draw) : null };
+    me: safeMember(currentMember), isAdmin, draw: alive && state.draw ? safeDraw(state, state.draw) : null };
 }
 export function throttle(state: State, key: string, now = Date.now()): boolean {
   state.attempts = state.attempts.filter(x => x.until > now);

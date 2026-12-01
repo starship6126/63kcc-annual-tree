@@ -52,7 +52,8 @@ describe('management letter lists redact private bodies', () => {
       const entry = result.data.letters.find((letter: { id: string }) => letter.id === old.id);
       expect(entry.body).toBe('');
       expect(entry.recipientId).toBe('private');
-      for (const field of ['operatorReadable', 'senderVisibility', 'senderName', 'authorId', 'senderId', 'recipientName']) expect(entry).not.toHaveProperty(field);
+      expect(entry).toMatchObject({ senderName: memory.state!.participants[0].realName, recipientName: memory.state!.participants[1].realName });
+      for (const field of ['operatorReadable', 'senderVisibility', 'authorId', 'senderId']) expect(entry).not.toHaveProperty(field);
       expect(JSON.stringify(entry)).not.toContain('LEGACY-PRIVATE-SENTINEL');
       expect(JSON.stringify(entry)).not.toContain('STORED-FORGED-NAME');
       expect(JSON.stringify(entry)).not.toContain(memory.state!.participants[0].id);
@@ -113,7 +114,8 @@ describe('private sender identity is chosen by the author and disclosed only to 
       const admin = await request('admin', { cookie });
       const entry = admin.data.letters.find((entry: { id: string }) => entry.id === id);
       expect(entry.body).toBe('');
-      for (const field of ['senderName', 'senderVisibility', 'authorId', 'operatorReadable']) expect(entry).not.toHaveProperty(field);
+      expect(entry).toMatchObject({ senderName: '실명0', recipientName: '실명1' });
+      for (const field of ['senderVisibility', 'authorId', 'operatorReadable']) expect(entry).not.toHaveProperty(field);
     }
   });
 
@@ -134,7 +136,8 @@ describe('private sender identity is chosen by the author and disclosed only to 
     }
     const admin = await request('admin', { cookie: operator() });
     const text = JSON.stringify(admin.data.letters);
-    for (const value of ['NAMED-PRIVATE-SENTINEL', '실명0', 'senderName', 'senderVisibility', 'authorId']) expect(text).not.toContain(value);
+    for (const value of ['NAMED-PRIVATE-SENTINEL', 'senderVisibility', 'authorId']) expect(text).not.toContain(value);
+    expect(admin.data.letters.find((entry: { id: string }) => entry.id === id)).toMatchObject({ body: '', senderName: '실명0', recipientName: '실명1', recipientId: 'private' });
     // Organizer participation management remains explicitly available.
     expect(admin.data.participants[0]).toMatchObject({ realName: '실명0', nickname: '별명0' });
   });

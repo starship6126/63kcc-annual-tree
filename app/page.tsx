@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, Check, ChevronRight, Gift, LockKeyhole, LogOut, Mail, PenLine, ShieldCheck, Users } from 'lucide-react';
 import type { EventView, Letter, Ornament, Participant, Person } from '../lib/types';
-import { api } from '../components/api';
+import { api, ApiError } from '../components/api';
 import DrawScreen from '../components/DrawScreen';
 import { photoOrnamentPosition } from '../components/photo-ornament-layout';
 import StageOrnament from '../components/StageOrnament';
@@ -31,11 +31,19 @@ export default function Home() {
   const selectedRef = useRef<Letter | null>(null);
   const selectedOwnRef = useRef(false);
   const authGeneration = useRef(0);
+  const panelRef = useRef<Panel>(null);
+  const privateValidationEpoch = useRef(0);
+  const privateValidationSequence = useRef(0);
+  const privateValidationApplied = useRef(0);
+  useEffect(() => {
+    if (panelRef.current !== panel) privateValidationEpoch.current += 1;
+    panelRef.current = panel;
+  }, [panel]);
   useEffect(() => { selectedRef.current = selected; }, [selected]);
   const expireView = useCallback(() => {
     setPanel(null); setSelected(null); setEditing(null); selectedRef.current = null; setTreeIndex(0);
     if (viewRef.current) {
-      const expired: EventView = { ...viewRef.current, phase: 'expired', writingOpen: false, readingOpen: false, me: null, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } };
+      const expired: EventView = { ...viewRef.current, phase: 'expired', writingOpen: false, readingOpen: false, me: null, inboxCount: 0, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } };
       viewRef.current = expired; setEvent(expired);
     }
   }, []);
@@ -55,9 +63,32 @@ export default function Home() {
         setEvent(next);
         setTreeIndex(index => getTreePage(next.ornaments, index).index);
         const current = selectedRef.current;
-        if (current && ((!next.readingOpen && !selectedOwnRef.current) || !next.ornaments.some(ornament => ornament.id === current.id))) {
+        const closeCurrent = () => {
           setSelected(null); selectedRef.current = null;
           setPanel(value => value === 'letter' ? null : value);
+        };
+        if (current && ((!next.readingOpen && !selectedOwnRef.current) || (!current.recipientId && !next.ornaments.some(ornament => ornament.id === current.id)))) {
+          closeCurrent();
+        } else if (current?.recipientId && panelRef.current === 'letter' && next.me) {
+          // Private letters are absent from public ornaments, so validate only the active one directly.
+          const id = current.id;
+          const readerId = next.me.id;
+          const own = selectedOwnRef.current;
+          const epoch = privateValidationEpoch.current;
+          const request = ++privateValidationSequence.current;
+          const stillCurrent = () => generation === authGeneration.current && epoch === privateValidationEpoch.current && request >= privateValidationApplied.current && panelRef.current === 'letter' && selectedRef.current?.id === id && selectedOwnRef.current === own && viewRef.current?.me?.id === readerId && viewRef.current.phase !== 'expired';
+          try {
+            const data = await api<{ letter: Letter }>(`/api/letters/${encodeURIComponent(id)}`);
+            if (!stillCurrent()) return;
+            privateValidationApplied.current = request;
+            if ((!viewRef.current?.readingOpen && !own) || data.letter.id !== id) closeCurrent();
+            else { selectedRef.current = data.letter; setSelected(data.letter); }
+          } catch (err) {
+            if (!stillCurrent()) return;
+            privateValidationApplied.current = request;
+            if (err instanceof ApiError && [401, 403, 404, 410].includes(err.status)) closeCurrent();
+            else setNotice('편지 상태를 확인하지 못했어요. 연결을 확인해주세요.');
+          }
         }
       }
       setError('');
@@ -75,14 +106,17 @@ export default function Home() {
   const read = async (id: string, own = false) => {
     const reader = viewRef.current?.me;
     if (!reader) { setPanel('join'); return; }
+    const generation = authGeneration.current;
+    const epoch = ++privateValidationEpoch.current;
     try {
       const data = await api<{ letter: Letter }>(`/api/letters/${encodeURIComponent(id)}`);
+      if (generation !== authGeneration.current || epoch !== privateValidationEpoch.current) return;
       const current = viewRef.current;
       if (!current?.me || current.me.id !== reader.id) return;
       if (current.phase === 'expired' || Boolean(current.expiresAt && Date.now() >= new Date(current.expiresAt).getTime())) { expireView(); return; }
       if (!own && !current.readingOpen) return;
       selectedOwnRef.current = own; selectedRef.current = data.letter; setSelected(data.letter); setPanel('letter');
-    } catch (err) { setNotice(err instanceof Error ? err.message : '아직 편지를 열 수 없어요.'); }
+    } catch (err) { if (generation === authGeneration.current && epoch === privateValidationEpoch.current) setNotice(err instanceof Error ? err.message : '아직 편지를 열 수 없어요.'); }
   };
   useEffect(() => {
     if (!event?.expiresAt || event.phase === 'expired') return;
@@ -93,6 +127,7 @@ export default function Home() {
   }, [event?.expiresAt, event?.phase, expireView]);
   const phase = event?.phase || 'upcoming';
   const isParticipant = Boolean(event?.me);
+  const inboxCount = isParticipant ? Math.max(0, event?.inboxCount ?? 0) : 0;
   const treePage = getTreePage(event?.ornaments ?? [], treeIndex);
   const selectedNickname = selected?.recipientId === null ? event?.ornaments.find(ornament => ornament.id === selected.id)?.nickname : undefined;
   const writingOpen = event?.writingOpen ?? false;
@@ -110,7 +145,7 @@ export default function Home() {
       authGeneration.current += 1;
       setPanel(null); setSelected(null); selectedRef.current = null; setEditing(null); setNotice('');
       if (viewRef.current) {
-        const next = { ...viewRef.current, me: null };
+        const next = { ...viewRef.current, me: null, inboxCount: 0 };
         viewRef.current = next; setEvent(next);
       }
       void refresh();
@@ -124,7 +159,7 @@ export default function Home() {
       {isParticipant ? <Link href="/" className="brand" aria-label="KCC 편지 트리 홈">{brand}</Link> : <div className="brand entry-brand">{brand}</div>}
       {isParticipant ? <><nav className="header-nav" aria-label="편지 메뉴">
         <button onClick={() => open('mine')}><Mail size={16} /><span>내 편지</span></button>
-        <button onClick={() => open('inbox')}><LockKeyhole size={16} /><span>받은 편지</span></button>
+        <button className="inbox-nav" onClick={() => open('inbox')} aria-label={`받은 편지 ${inboxCount}개`}><LockKeyhole size={16} /><span>받은 편지</span>{inboxCount > 0 ? <span className="inbox-count" data-inbox-count={inboxCount} aria-hidden="true">{inboxCount}</span> : null}</button>
         <button data-draw-trigger onClick={() => setPanel('draw')} className="draw-nav" disabled={!event?.draw} title={!event?.draw ? '운영진이 실제 추첨을 시작하면 볼 수 있어요.' : '실제 럭키드로우 보기'}><Gift size={16} /><span>럭키드로우</span></button>
       </nav>
       <button className="header-join" aria-label={`${event?.me?.nickname} 계정에서 나가기`} onClick={() => { void logout(); }}><span>{event?.me?.nickname}</span><LogOut size={14} /></button></> : null}
@@ -159,10 +194,10 @@ export default function Home() {
 
     {isParticipant ? <HomeSceneMenu isAdmin={event?.isAdmin ?? false} snow={snow} onSnowChange={setSnow} onInfo={() => setPanel('info')} treePage={{ index: treePage.index, totalPages: treePage.totalPages, onChange: setTreeIndex }} /> : null}
     {notice ? <div className="toast" role="status">{notice}</div> : null}
-    {panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={async me => { authGeneration.current += 1; if (viewRef.current && viewRef.current.phase !== 'expired') { const next = { ...viewRef.current, me }; viewRef.current = next; setEvent(next); } setPanel(null); setNotice('우리의 트리에 오신 걸 환영해요.'); await refresh(); }} /> : null}
-    {isParticipant && panel === 'compose' ? <ComposeModal editing={editing} canWrite={writingOpen} onClose={() => setPanel(null)} onSuccess={async () => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : '트리에 마음 하나를 걸었어요.'); }} /> : null}
-    {isParticipant && (panel === 'mine' || panel === 'inbox') ? <LettersModal mode={panel} phase={phase} writingOpen={writingOpen} readingOpen={readingOpen} expiresAt={event?.expiresAt ?? null} onClose={() => setPanel(null)} onRead={letter => { void read(letter.id, panel === 'mine'); }} onEdit={letter => { setEditing(letter); setPanel('compose'); }} onDeleted={() => { void refresh(); }} /> : null}
-    {isParticipant && panel === 'letter' && selected ? <Modal title="트리에 도착한 마음" onClose={() => setPanel(null)}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '지정한 수신자에게 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p><span className="letter-signature">{selected.recipientId && selected.senderVisibility === 'named' && selected.senderName ? `마음을 담아, ${selected.senderName}` : selectedNickname ? `마음을 담아, ${selectedNickname}` : '마음을 담아, 익명의 누군가가'}</span></div></Modal> : null}
+    {panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={async me => { authGeneration.current += 1; if (viewRef.current && viewRef.current.phase !== 'expired') { const next = { ...viewRef.current, me, inboxCount: 0 }; viewRef.current = next; setEvent(next); } setPanel(null); setNotice('우리의 트리에 오신 걸 환영해요.'); await refresh(); }} /> : null}
+    {isParticipant && panel === 'compose' ? <ComposeModal editing={editing} canWrite={writingOpen} onClose={() => setPanel(null)} onSuccess={async secret => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : secret ? '비밀편지를 보냈어요.' : '트리에 마음 하나를 걸었어요.'); }} /> : null}
+    {isParticipant && (panel === 'mine' || panel === 'inbox') ? <LettersModal mode={panel} phase={phase} writingOpen={writingOpen} readingOpen={readingOpen} expiresAt={event?.expiresAt ?? null} onClose={() => { privateValidationEpoch.current += 1; setPanel(null); }} onRead={letter => { void read(letter.id, panel === 'mine'); }} onEdit={letter => { setEditing(letter); setPanel('compose'); }} onDeleted={() => { void refresh(); }} /> : null}
+    {isParticipant && panel === 'letter' && selected ? <Modal title={selected.recipientId ? '비밀편지' : '트리에 도착한 마음'} onClose={() => { privateValidationEpoch.current += 1; selectedRef.current = null; setSelected(null); setPanel(null); }}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '지정한 수신자에게 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p><span className="letter-signature">{selected.recipientId && selected.senderVisibility === 'named' && selected.senderName ? `마음을 담아, ${selected.senderName}` : selectedNickname ? `마음을 담아, ${selectedNickname}` : '마음을 담아, 익명의 누군가가'}</span></div></Modal> : null}
     {isParticipant && panel === 'info' ? <InfoModal onClose={() => setPanel(null)} /> : null}
   </main>;
 }
@@ -183,7 +218,7 @@ function JoinModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (me
   return <Modal title={register ? '참여 이름 등록' : '트리에 참여하기'} onClose={onClose}>{register ? <p className="modal-intro">전체편지 장식에는 닉네임이, 럭키드로우에는 실명이 표시돼요. 비밀편지는 익명과 이름 공개 중 선택할 수 있어요.</p> : null}<form onSubmit={submit} className="form-stack"><label className="field"><span>개인 참여코드</span><input autoFocus autoComplete="off" value={code} onChange={e => { setCode(e.target.value); setRegister(false); }} required maxLength={100} placeholder="참여코드 입력" spellCheck={false} /></label>{register ? <><label className="field"><span>실명</span><input autoFocus value={realName} onChange={e => setRealName(e.target.value)} autoComplete="name" required minLength={2} maxLength={30} placeholder="비밀편지를 받을 이름" /></label><label className="field"><span>익명 닉네임</span><input value={nickname} onChange={e => setNickname(e.target.value)} autoComplete="off" required minLength={2} maxLength={20} placeholder="트리에 표시될 닉네임" /></label><p className="small-text muted">다른 사람과 같은 닉네임은 사용할 수 없어요.</p></> : null}{error ? <p className="error-text" role="alert">{error}</p> : null}<button className="btn btn-primary full-width" disabled={busy}>{busy ? '확인하고 있어요…' : register ? '함께하기' : '참여코드 확인'}<ArrowRight size={16} /></button></form></Modal>;
 }
 
-function ComposeModal({ editing, canWrite, onClose, onSuccess }: { editing: Letter | null; canWrite: boolean; onClose: () => void; onSuccess: () => void | Promise<void> }) {
+function ComposeModal({ editing, canWrite, onClose, onSuccess }: { editing: Letter | null; canWrite: boolean; onClose: () => void; onSuccess: (secret: boolean) => void | Promise<void> }) {
   const [body, setBody] = useState(editing?.body || '');
   const [ornament, setOrnament] = useState<Ornament>(editing?.ornament || 'bauble');
   const [secret, setSecret] = useState(Boolean(editing?.recipientId));
@@ -206,8 +241,8 @@ function ComposeModal({ editing, canWrite, onClose, onSuccess }: { editing: Lett
     setBusy(true); setError('');
     try {
       await api(editing ? `/api/letters/${editing.id}` : '/api/letters', { method: editing ? 'PATCH' : 'POST', body: JSON.stringify({ body: body.trim(), ornament, recipientId: secret ? recipient?.id : null, senderVisibility: secret ? senderVisibility : 'anonymous' }) });
-      await onSuccess();
-    } catch (err) { setError(err instanceof Error ? err.message : '편지를 걸지 못했어요. 다시 시도해주세요.'); }
+      await onSuccess(secret);
+    } catch (err) { setError(err instanceof Error ? err.message : '편지를 저장하지 못했어요. 다시 시도해주세요.'); }
     finally { setBusy(false); }
   }
   return <Modal title={editing ? '편지 수정' : '편지 쓰기'} onClose={onClose}>
@@ -228,7 +263,7 @@ function ComposeModal({ editing, canWrite, onClose, onSuccess }: { editing: Lett
       <fieldset className="ornament-picker"><legend>마음을 담을 장식</legend><div>{ornamentKinds.map(kind => <button key={kind} type="button" className={ornament === kind ? 'selected' : ''} aria-pressed={ornament === kind} aria-label={ornamentNames[kind]} onClick={() => setOrnament(kind)}><OrnamentIcon kind={kind} />{ornament === kind ? <Check size={12} className="ornament-check" /> : null}</button>)}</div></fieldset>
       <label className="field letter-field"><span className="sr-only">편지 내용</span><textarea placeholder="전하고 싶은 말을 적어주세요" value={body} onChange={e => setBody(e.target.value)} required maxLength={500} rows={6} disabled={!canWrite} /><span className="character-count">{body.length} / 500</span></label>
       {error ? <p className="error-text" role="alert">{error}</p> : null}
-      <button className="btn btn-primary full-width" disabled={busy || !canWrite || !body.trim() || (secret && !recipient)}>{busy ? '트리에 걸고 있어요…' : editing ? '수정한 편지 저장' : '트리에 편지 걸기'}<ArrowRight size={16} /></button>
+      <button className="btn btn-primary full-width" disabled={busy || !canWrite || !body.trim() || (secret && !recipient)}>{busy ? secret ? '비밀편지를 보내고 있어요…' : '트리에 걸고 있어요…' : editing ? '수정한 편지 저장' : secret ? '비밀편지 보내기' : '트리에 편지 걸기'}<ArrowRight size={16} /></button>
     </form>
   </Modal>;
 }

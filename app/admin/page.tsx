@@ -22,6 +22,7 @@ interface AdminView {
 }
 const DELETE_PHRASE = '전체 자료 삭제';
 const emptyStats = { total: 0, claimed: 0, available: 0 };
+const privateLetterRoute = (letter: Letter) => `${letter.senderName?.trim() || '이름 정보 없음'} → ${letter.recipientName?.trim() || '이름 정보 없음'}`;
 
 export default function AdminPage() {
   const [view, setView] = useState<AdminView | null>(null);
@@ -83,7 +84,10 @@ export default function AdminPage() {
       if (next.event.phase === 'expired' || (activePreview && !next.letters.some(letter => letter.id === activePreview.id))) closePreview();
       const activeParticipantDelete = participantDeleteRef.current;
       if (next.event.phase === 'expired' || (activeParticipantDelete && !next.participants.some(person => person.id === activeParticipantDelete.id))) closeParticipantDelete();
-      viewRef.current = next; setView(next);
+      const sanitized: AdminView = next.event.phase === 'expired'
+        ? { ...next, event: { ...next.event, writingOpen: false, readingOpen: false, me: null, inboxCount: 0, draw: null, ornaments: [], stats: { letters: 0, participants: 0, eligible: 0 } }, letters: [], participants: [], participationCodes: [], codeStats: emptyStats }
+        : next;
+      viewRef.current = sanitized; setView(sanitized);
     } catch (err) {
       if (currentGeneration !== generation.current || request < appliedSequence.current) return;
       if (clearOnAuthError(err)) return;
@@ -156,7 +160,7 @@ export default function AdminPage() {
       generation.current += 1; closePreview(); closeParticipantDelete();
       const previous = viewRef.current;
       if (previous) {
-        const cleared: AdminView = { event: { ...previous.event, phase: 'expired', writingOpen: false, readingOpen: false, expiresAt: null, me: null, draw: null, ornaments: [], stats: { letters: 0, participants: 0, eligible: 0 } }, letters: [], participants: [], participationCodes: [], codeStats: emptyStats };
+        const cleared: AdminView = { event: { ...previous.event, phase: 'expired', writingOpen: false, readingOpen: false, expiresAt: null, me: null, inboxCount: 0, draw: null, ornaments: [], stats: { letters: 0, participants: 0, eligible: 0 } }, letters: [], participants: [], participationCodes: [], codeStats: emptyStats };
         viewRef.current = cleared; setView(cleared);
       }
       setConfirmAll(false); setDeletePhrase(''); setConfirmReading(false); setConfirmUnused(false);
@@ -239,6 +243,7 @@ export default function AdminPage() {
   const event = view.event;
   const ended = event.phase === 'expired';
   const inventory = view.participationCodes;
+  const previewContext = previewId ? view.letters.find(letter => letter.id === previewId) : null;
   return <main className="admin-page"><div className="admin-wrap">
     <header className="admin-header"><div><Link href="/" className="back-link"><ArrowLeft />편지 트리</Link><p className="eyebrow">63대 KCC 본부 애뉴얼파티</p><h1 className="section-title">파티 운영실</h1><p className="quiet-copy">작성·열람·자료 보관을 직접 관리해요</p></div><div className="admin-actions"><button className="btn btn-subtle" onClick={() => void load(true)} aria-label="운영 정보 새로고침"><RefreshCw /></button><Link href="/stage" className="btn btn-primary" target="_blank">행사장 화면<ArrowUpRight /></Link></div></header>
     {error ? <p className="error-text" role="alert">{error}</p> : null}
@@ -251,7 +256,7 @@ export default function AdminPage() {
       <section className="glass-panel admin-card"><h2>참여자 정보</h2><p className="quiet-copy">등록한 실명과 익명 닉네임을 함께 확인할 수 있어요.</p>{view.participants.length ? <div className="admin-table-scroll"><table className="admin-data-table"><thead><tr><th scope="col">실명</th><th scope="col">닉네임</th><th scope="col">관리</th></tr></thead><tbody>{view.participants.map(person => <tr key={person.id}><td>{person.realName}</td><td>{person.nickname}</td><td><button type="button" className="btn btn-danger" disabled={Boolean(busy) || ended} onClick={() => confirmParticipantDeletion(person)} aria-label={`${person.realName} 사용자 삭제`}><Trash2 />삭제</button></td></tr>)}</tbody></table></div> : <p className="small-copy">등록된 참여자가 없어요.</p>}</section>
     </div>
     <section className="glass-panel admin-card admin-inventory"><div className="admin-section-heading"><div><h2>전체 참여코드 목록</h2><p className="quiet-copy">사용 중인 코드와 미사용 코드를 모두 보여줘요. 사용 중인 코드는 일괄 삭제에서 보호돼요.</p></div><div className="admin-actions"><button className="btn btn-subtle" disabled={!inventory.length} onClick={downloadCodes}><Download />전체 목록 내려받기</button><button className="btn btn-subtle" disabled={Boolean(busy) || ended || !view.codeStats.available} onClick={() => setConfirmUnused(true)}><Trash2 />미사용 코드 모두 삭제</button></div></div>{inventory.length ? <div className="admin-table-scroll"><table className="admin-data-table admin-code-table"><thead><tr><th scope="col">참여코드</th><th scope="col">상태</th><th scope="col">사용자</th><th scope="col">등록 시각</th></tr></thead><tbody>{inventory.map(record => <tr key={record.id}><td>{record.code ? <code className="admin-plain-code">{record.code}</code> : <span className="small-copy">이전 코드 · 원문 없음</span>}</td><td><span className={`admin-code-status ${record.used ? 'code-used' : ''}`}>{record.used ? '사용 중' : '미사용'}</span></td><td>{record.used ? <><span>{record.realName ?? '실명 정보 없음'}</span><span className="admin-owner-nickname">{record.nickname ?? '닉네임 정보 없음'}</span></> : <span className="small-copy">아직 입장하지 않았어요</span>}</td><td className="small-copy">{record.createdAt ? new Date(record.createdAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '이전 등록분'}</td></tr>)}</tbody></table></div> : <p className="quiet-copy empty-copy">등록된 참여코드가 없어요.</p>}</section>
-    <section className="glass-panel admin-card moderation-card"><h2>편지 관리</h2><p className="quiet-copy">운영진이 필요한 편지를 눌러 내용을 확인할 수 있어요. 비밀편지는 내용 확인을 누른 편지만 개별적으로 불러와요.</p>{view.letters.length ? <div className="moderation-list">{view.letters.map(letter => <article className={`letter-item ${letter.hidden ? 'is-hidden' : ''}`} key={letter.id}><OrnamentIcon kind={letter.ornament} /><div><span className="small-copy">{letter.recipientId ? '비밀편지' : '전체편지'} · {new Date(letter.createdAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' })}</span><p>{letter.recipientId ? '내용 확인을 누르면 이 비밀편지를 볼 수 있어요.' : letter.body || '전체편지를 공개하면 내용을 확인할 수 있어요.'}</p><code className="small-copy">{letter.id}</code></div><div className="admin-letter-actions">{letter.recipientId ? <button className="btn btn-subtle" disabled={Boolean(busy) || ended} onClick={() => void inspectPrivateLetter(letter)}><Eye />내용 확인</button> : null}<button className="btn btn-subtle" disabled={Boolean(busy) || ended} onClick={() => void hide(letter)}>{letter.hidden ? <Eye /> : <EyeOff />}{letter.hidden ? '다시 표시' : '숨기기'}</button></div></article>)}</div> : <p className="quiet-copy empty-copy">보관된 편지가 없어요.</p>}</section>
+    <section className="glass-panel admin-card moderation-card"><h2>편지 관리</h2><p className="quiet-copy">비밀편지의 보낸 사람과 받는 사람을 실명으로 확인할 수 있어요. 본문은 내용 확인을 누른 편지만 개별적으로 불러와요.</p>{view.letters.length ? <div className="moderation-list">{view.letters.map(letter => <article className={`letter-item ${letter.hidden ? 'is-hidden' : ''}`} key={letter.id}><OrnamentIcon kind={letter.ornament} /><div><span className="small-copy">{letter.recipientId ? '비밀편지' : '전체편지'} · {new Date(letter.createdAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' })}</span>{letter.recipientId ? <p className="small-copy" aria-label="비밀편지 발신자와 수신자">{privateLetterRoute(letter)}</p> : null}<p>{letter.recipientId ? '내용 확인을 누르면 이 비밀편지를 볼 수 있어요.' : letter.body || '전체편지를 공개하면 내용을 확인할 수 있어요.'}</p><code className="small-copy">{letter.id}</code></div><div className="admin-letter-actions">{letter.recipientId ? <button className="btn btn-subtle" disabled={Boolean(busy) || ended} onClick={() => void inspectPrivateLetter(letter)}><Eye />내용 확인</button> : null}<button className="btn btn-subtle" disabled={Boolean(busy) || ended} onClick={() => void hide(letter)}>{letter.hidden ? <Eye /> : <EyeOff />}{letter.hidden ? '다시 표시' : '숨기기'}</button></div></article>)}</div> : <p className="quiet-copy empty-copy">보관된 편지가 없어요.</p>}</section>
     <section className="glass-panel admin-card admin-delete-section"><div><h2>전체 자료 삭제</h2><p className="quiet-copy">행사 운영이 끝나면 직접 삭제할 수 있어요. 이 작업은 사용 중인 코드를 포함해 참여자 정보·모든 편지·추첨 결과를 함께 삭제해요.</p></div><button className="btn btn-danger" disabled={Boolean(busy) || ended} onClick={() => { setDeletePhrase(''); setConfirmAll(true); }}><Trash2 />전체 자료 삭제</button></section>
     <p className="small-copy admin-footnote">작성과 열람은 직접 열고 닫으며, 자료는 직접 삭제하기 전까지 보관돼요.</p>
   </div>
@@ -264,6 +269,7 @@ export default function AdminPage() {
     <div className="admin-confirm-actions"><button type="button" className="btn btn-subtle" onClick={closeParticipantDelete}>닫기</button><button type="button" className="btn btn-danger" disabled={Boolean(busy)} onClick={() => void removeParticipant()}><Trash2 />{busy === `participant:${participantToDelete.id}` ? '삭제 중…' : '이 사용자 삭제'}</button></div>
   </Modal> : null}
   {previewId ? <Modal title="비밀편지 내용" onClose={closePreview}>
+    {previewContext?.recipientId ? <p className="modal-intro" aria-label="비밀편지 발신자와 수신자">{privateLetterRoute(previewContext)}</p> : null}
     {previewLoading ? <p className="loading-note" role="status">편지 내용을 불러오고 있어요.</p> : null}
     {previewError ? <p className="error-text" role="alert">{previewError}</p> : null}
     {previewLetter ? <div className="letter-paper"><OrnamentIcon kind={previewLetter.ornament} /><span className="letter-to">{new Date(previewLetter.createdAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span><p>{previewLetter.body}</p></div> : null}
