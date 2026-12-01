@@ -67,8 +67,8 @@ async function handleGet(req: NextRequest, path: string[]) {
     const claimed = alive ? state.codes.filter(code => code.claimedBy !== null).length : 0;
     return json({ event: eventView(state, identity.memberId, true), codeStats: { total, claimed, available: total - claimed },
       participationCodes: participationCodeInventory(state),
-      letters: alive ? state.letters.map(l => ({ id: l.id, body: (l.recipientId === null ? visible : l.operatorReadable === true) ? l.body : '', ornament: l.ornament,
-        recipientId: l.recipientId ? 'private' : null, createdAt: l.createdAt, hidden: l.hidden, operatorReadable: l.operatorReadable === true })) : [],
+      letters: alive ? state.letters.map(l => ({ id: l.id, body: l.recipientId === null && visible ? l.body : '', ornament: l.ornament,
+        recipientId: l.recipientId ? 'private' : null, createdAt: l.createdAt, hidden: l.hidden })) : [],
       participants: alive ? state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName })) : [] });
   }
   assertAlive(state);

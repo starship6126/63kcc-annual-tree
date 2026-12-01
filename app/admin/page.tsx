@@ -4,15 +4,14 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import Link from 'next/link';
 import { ArrowLeft, ArrowUpRight, Check, Download, Eye, EyeOff, KeyRound, LockKeyhole, PenLine, RefreshCw, Ticket, Trash2, Trophy } from 'lucide-react';
 import type { Draw, EventView, Letter } from '../../lib/types';
-import { api } from '../../components/api';
+import { api, ApiError } from '../../components/api';
 import { Modal, OrnamentIcon } from '../../components/ui';
 
 type AdminEvent = EventView & { writingOpen: boolean; readingOpen: boolean };
 interface CodeRecord { id: string; code: string | null; used: boolean; realName: string | null; nickname: string | null; createdAt: string | null; legacy: boolean }
-interface AdminLetter extends Letter { operatorReadable?: boolean }
 interface AdminView {
   event: AdminEvent;
-  letters: AdminLetter[];
+  letters: Letter[];
   participants: { id: string; nickname: string; realName: string }[];
   codeStats: { total: number; claimed: number; available: number };
   participationCodes: CodeRecord[];
@@ -37,6 +36,17 @@ export default function AdminPage() {
   const requestSequence = useRef(0);
   const appliedSequence = useRef(0);
 
+  const clearOnAuthError = useCallback((err: unknown) => {
+    if (!(err instanceof ApiError) || (err.status !== 401 && err.status !== 403)) return false;
+    generation.current += 1;
+    appliedSequence.current = requestSequence.current;
+    viewRef.current = null; setView(null);
+    setConfirmReading(false); setConfirmUnused(false); setConfirmAll(false);
+    setDeletePhrase(''); setNotice(''); setKey('');
+    setError('관리자 인증을 다시 확인해주세요.');
+    return true;
+  }, []);
+
   const load = useCallback(async (reportError = false) => {
     const currentGeneration = generation.current;
     const request = ++requestSequence.current;
@@ -46,9 +56,11 @@ export default function AdminPage() {
       appliedSequence.current = request;
       viewRef.current = next; setView(next);
     } catch (err) {
-      if (currentGeneration === generation.current && (viewRef.current || reportError)) setError(err instanceof Error ? err.message : '운영 정보를 불러오지 못했어요.');
+      if (currentGeneration !== generation.current || request < appliedSequence.current) return;
+      if (clearOnAuthError(err)) return;
+      if (viewRef.current || reportError) setError(err instanceof Error ? err.message : '운영 정보를 불러오지 못했어요.');
     } finally { setInitial(false); }
-  }, []);
+  }, [clearOnAuthError]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     if (!view) return;
@@ -61,7 +73,7 @@ export default function AdminPage() {
   async function login(event: FormEvent) {
     event.preventDefault(); setBusy('login'); setError('');
     try { await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ key }) }); generation.current += 1; setKey(''); await load(true); }
-    catch (err) { setError(err instanceof Error ? err.message : '관리자 키를 확인해주세요.'); }
+    catch (err) { if (!clearOnAuthError(err)) setError(err instanceof Error ? err.message : '관리자 키를 확인해주세요.'); }
     finally { setBusy(''); }
   }
   async function issueCodes() {
@@ -71,7 +83,7 @@ export default function AdminPage() {
       generation.current += 1;
       setNotice(`${result.codes.length}개 코드를 등록했어요. 새로고침 후에도 아래 전체 목록에서 다시 확인할 수 있어요.`);
       await load(true);
-    } catch (err) { setError(err instanceof Error ? err.message : '참여코드를 등록하지 못했어요.'); }
+    } catch (err) { if (!clearOnAuthError(err)) setError(err instanceof Error ? err.message : '참여코드를 등록하지 못했어요.'); }
     finally { setBusy(''); }
   }
   function downloadCodes() {
@@ -93,7 +105,7 @@ export default function AdminPage() {
       generation.current += 1; setConfirmReading(false);
       setNotice(field === 'writingOpen' ? (value ? '편지 작성을 열었어요.' : '편지 작성을 닫았어요.') : (value ? '편지 작성을 마감하고 열람을 열었어요.' : '편지 열람을 닫았어요.'));
       await load(true);
-    } catch (err) { setError(err instanceof Error ? err.message : '운영 상태를 변경하지 못했어요.'); }
+    } catch (err) { if (!clearOnAuthError(err)) setError(err instanceof Error ? err.message : '운영 상태를 변경하지 못했어요.'); }
     finally { setBusy(''); }
   }
   async function removeUnusedCodes() {
@@ -103,7 +115,7 @@ export default function AdminPage() {
       generation.current += 1; setConfirmUnused(false);
       setNotice(`미사용 코드 ${result.deleted}개를 삭제했어요. 사용 중인 ${result.protected}개는 보존했어요.`);
       await load(true);
-    } catch (err) { setError(err instanceof Error ? err.message : '미사용 코드를 삭제하지 못했어요.'); }
+    } catch (err) { if (!clearOnAuthError(err)) setError(err instanceof Error ? err.message : '미사용 코드를 삭제하지 못했어요.'); }
     finally { setBusy(''); }
   }
   async function removeAllData(event: FormEvent) {
@@ -120,19 +132,19 @@ export default function AdminPage() {
       }
       setConfirmAll(false); setDeletePhrase(''); setConfirmReading(false); setConfirmUnused(false);
       setNotice('전체 자료를 삭제하고 행사 운영을 종료했어요.'); await load(true);
-    } catch (err) { setError(err instanceof Error ? err.message : '전체 자료를 삭제하지 못했어요.'); }
+    } catch (err) { if (!clearOnAuthError(err)) setError(err instanceof Error ? err.message : '전체 자료를 삭제하지 못했어요.'); }
     finally { setBusy(''); }
   }
   async function draw() {
     setBusy('draw'); setError('');
-    try { await api<{ draw: Draw }>('/api/admin/draw', { method: 'POST', body: '{}' }); generation.current += 1; await load(true); setNotice('추첨을 시작했어요. 행사장 화면에서 결승선을 먼저 통과한 세 명이 당첨돼요.'); }
-    catch (err) { setError(err instanceof Error ? err.message : '추첨을 진행하지 못했어요.'); }
+    try { await api<{ draw: Draw }>('/api/admin/draw', { method: 'POST', body: '{}' }); generation.current += 1; await load(true); if (!viewRef.current) return; setNotice('추첨을 시작했어요. 행사장 화면에서 결승선을 먼저 통과한 세 명이 당첨돼요.'); }
+    catch (err) { if (!clearOnAuthError(err)) setError(err instanceof Error ? err.message : '추첨을 진행하지 못했어요.'); }
     finally { setBusy(''); }
   }
-  async function hide(letter: AdminLetter) {
+  async function hide(letter: Letter) {
     setBusy(letter.id); setError('');
     try { await api(`/api/admin/letters/${letter.id}`, { method: 'PATCH', body: JSON.stringify({ hidden: !letter.hidden }) }); generation.current += 1; await load(true); }
-    catch (err) { setError(err instanceof Error ? err.message : '편지 상태를 변경하지 못했어요.'); }
+    catch (err) { if (!clearOnAuthError(err)) setError(err instanceof Error ? err.message : '편지 상태를 변경하지 못했어요.'); }
     finally { setBusy(''); }
   }
 
@@ -154,11 +166,11 @@ export default function AdminPage() {
       <section className="glass-panel admin-card"><h2>참여자 정보</h2><p className="quiet-copy">등록한 실명과 익명 닉네임을 함께 확인할 수 있어요.</p>{view.participants.length ? <div className="admin-table-scroll"><table className="admin-data-table"><thead><tr><th scope="col">실명</th><th scope="col">닉네임</th></tr></thead><tbody>{view.participants.map(person => <tr key={person.id}><td>{person.realName}</td><td>{person.nickname}</td></tr>)}</tbody></table></div> : <p className="small-copy">등록된 참여자가 없어요.</p>}</section>
     </div>
     <section className="glass-panel admin-card admin-inventory"><div className="admin-section-heading"><div><h2>전체 참여코드 목록</h2><p className="quiet-copy">사용 중인 코드와 미사용 코드를 모두 보여줘요. 사용 중인 코드는 일괄 삭제에서 보호돼요.</p></div><div className="admin-actions"><button className="btn btn-subtle" disabled={!inventory.length} onClick={downloadCodes}><Download />전체 목록 내려받기</button><button className="btn btn-subtle" disabled={Boolean(busy) || ended || !view.codeStats.available} onClick={() => setConfirmUnused(true)}><Trash2 />미사용 코드 모두 삭제</button></div></div>{inventory.length ? <div className="admin-table-scroll"><table className="admin-data-table admin-code-table"><thead><tr><th scope="col">참여코드</th><th scope="col">상태</th><th scope="col">사용자</th><th scope="col">등록 시각</th></tr></thead><tbody>{inventory.map(record => <tr key={record.id}><td>{record.code ? <code className="admin-plain-code">{record.code}</code> : <span className="small-copy">이전 코드 · 원문 없음</span>}</td><td><span className={`admin-code-status ${record.used ? 'code-used' : ''}`}>{record.used ? '사용 중' : '미사용'}</span></td><td>{record.used ? <><span>{record.realName ?? '실명 정보 없음'}</span><span className="admin-owner-nickname">{record.nickname ?? '닉네임 정보 없음'}</span></> : <span className="small-copy">아직 입장하지 않았어요</span>}</td><td className="small-copy">{record.createdAt ? new Date(record.createdAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '이전 등록분'}</td></tr>)}</tbody></table></div> : <p className="quiet-copy empty-copy">등록된 참여코드가 없어요.</p>}</section>
-    <section className="glass-panel admin-card moderation-card"><h2>편지 관리</h2><p className="quiet-copy">운영진 열람에 동의한 비밀편지만 본문이 표시돼요. 이전 비밀편지나 동의하지 않은 편지는 내용을 표시하지 않아요.</p>{view.letters.length ? <div className="moderation-list">{view.letters.map(letter => <article className={`letter-item ${letter.hidden ? 'is-hidden' : ''}`} key={letter.id}><OrnamentIcon kind={letter.ornament} /><div><span className="small-copy">{letter.recipientId ? letter.operatorReadable ? '비밀편지 · 운영진 열람 동의' : '비밀편지 · 본문 비공개' : '전체편지'} · {new Date(letter.createdAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' })}</span><p>{letter.recipientId && !letter.operatorReadable ? '운영진 열람 동의가 없어 본문을 표시하지 않아요.' : letter.body || (letter.recipientId ? '본문을 표시할 수 없어요.' : '전체편지를 공개하면 내용을 확인할 수 있어요.')}</p><code className="small-copy">{letter.id}</code></div><button className="btn btn-subtle" disabled={Boolean(busy) || ended} onClick={() => void hide(letter)}>{letter.hidden ? <Eye /> : <EyeOff />}{letter.hidden ? '다시 표시' : '숨기기'}</button></article>)}</div> : <p className="quiet-copy empty-copy">보관된 편지가 없어요.</p>}</section>
+    <section className="glass-panel admin-card moderation-card"><h2>편지 관리</h2><p className="quiet-copy">전체편지만 본문을 확인할 수 있어요. 비밀편지는 작성자와 지정한 수신자만 읽을 수 있어요.</p>{view.letters.length ? <div className="moderation-list">{view.letters.map(letter => <article className={`letter-item ${letter.hidden ? 'is-hidden' : ''}`} key={letter.id}><OrnamentIcon kind={letter.ornament} /><div><span className="small-copy">{letter.recipientId ? '비밀편지 · 본문 비공개' : '전체편지'} · {new Date(letter.createdAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' })}</span><p>{letter.recipientId ? '비밀편지는 작성자와 지정한 수신자만 읽을 수 있어요.' : letter.body || '전체편지를 공개하면 내용을 확인할 수 있어요.'}</p><code className="small-copy">{letter.id}</code></div><button className="btn btn-subtle" disabled={Boolean(busy) || ended} onClick={() => void hide(letter)}>{letter.hidden ? <Eye /> : <EyeOff />}{letter.hidden ? '다시 표시' : '숨기기'}</button></article>)}</div> : <p className="quiet-copy empty-copy">보관된 편지가 없어요.</p>}</section>
     <section className="glass-panel admin-card admin-delete-section"><div><h2>전체 자료 삭제</h2><p className="quiet-copy">행사 운영이 끝나면 직접 삭제할 수 있어요. 이 작업은 사용 중인 코드를 포함해 참여자 정보·모든 편지·추첨 결과를 함께 삭제해요.</p></div><button className="btn btn-danger" disabled={Boolean(busy) || ended} onClick={() => { setDeletePhrase(''); setConfirmAll(true); }}><Trash2 />전체 자료 삭제</button></section>
     <p className="small-copy admin-footnote">작성과 열람은 직접 열고 닫으며, 자료는 직접 삭제하기 전까지 보관돼요.</p>
   </div>
-  {confirmReading ? <Modal title="편지 열람을 열까요?" onClose={() => setConfirmReading(false)}><p className="quiet-copy">편지 작성을 마감하고 전체편지와 비밀편지의 수신자 열람을 열어요. 운영진은 열람 동의가 있는 비밀편지만 별도로 확인할 수 있어요.</p><div className="admin-confirm-actions"><button className="btn btn-subtle" onClick={() => setConfirmReading(false)}>돌아가기</button><button className="btn btn-primary" disabled={Boolean(busy)} onClick={() => void settings('readingOpen', true)}>{busy === 'readingOpen' ? '변경 중…' : '열람 열기'}</button></div>{error ? <p className="error-text" role="alert">{error}</p> : null}</Modal> : null}
+  {confirmReading ? <Modal title="편지 열람을 열까요?" onClose={() => setConfirmReading(false)}><p className="quiet-copy">편지 작성을 마감하고 전체편지를 공개해요. 비밀편지는 지정한 수신자에게 열리며, 운영진 화면에는 본문이 표시되지 않아요.</p><div className="admin-confirm-actions"><button className="btn btn-subtle" onClick={() => setConfirmReading(false)}>돌아가기</button><button className="btn btn-primary" disabled={Boolean(busy)} onClick={() => void settings('readingOpen', true)}>{busy === 'readingOpen' ? '변경 중…' : '열람 열기'}</button></div>{error ? <p className="error-text" role="alert">{error}</p> : null}</Modal> : null}
   {confirmUnused ? <Modal title="미사용 코드를 모두 삭제할까요?" onClose={() => setConfirmUnused(false)}><p className="quiet-copy">현재 미사용 코드 <strong>{view.codeStats.available}개</strong>를 삭제해요. 사용 중인 <strong>{view.codeStats.claimed}개</strong>와 참여자·편지는 보존돼요. 삭제 시점에 사용 중인 코드도 보호돼요.</p><div className="admin-confirm-actions"><button className="btn btn-subtle" onClick={() => setConfirmUnused(false)}>돌아가기</button><button className="btn btn-danger" disabled={Boolean(busy)} onClick={() => void removeUnusedCodes()}>{busy === 'unused' ? '삭제 중…' : '미사용 코드 삭제'}</button></div>{error ? <p className="error-text" role="alert">{error}</p> : null}</Modal> : null}
   {confirmAll ? <Modal title="전체 자료를 영구 삭제할까요?" onClose={() => setConfirmAll(false)}><p className="quiet-copy">사용 중인 코드까지 전부 삭제하는 별도 작업이에요. 실명·닉네임·전체편지·비밀편지·추첨 결과를 지우며 되돌릴 수 없어요.</p><form className="form-stack admin-delete-form" onSubmit={removeAllData}><label className="field"><span>확인하려면 <strong>{DELETE_PHRASE}</strong>를 그대로 입력해주세요</span><input value={deletePhrase} onChange={event => setDeletePhrase(event.target.value)} autoComplete="off" spellCheck={false} placeholder={DELETE_PHRASE} /></label>{error ? <p className="error-text" role="alert">{error}</p> : null}<div className="admin-actions"><button type="button" className="btn btn-subtle" onClick={() => setConfirmAll(false)}>돌아가기</button><button className="btn btn-danger" disabled={Boolean(busy) || deletePhrase !== DELETE_PHRASE}>{busy === 'all-data' ? '삭제 중…' : '전체 자료 영구 삭제'}</button></div></form></Modal> : null}
   </main>;

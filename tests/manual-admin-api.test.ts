@@ -70,7 +70,7 @@ describe('manual organizer controls through actual route transactions', () => {
     expect((await letter('닫혔을때시도')).status).toBe(403);
     expect((await settings({ writingOpen: true })).status).toBe(200);
     const publicLetter = await letter('전체공개본문'); expect(publicLetter.status).toBe(201);
-    const privateLetter = await letter('지정수신자본문', { recipientId: memory.state!.participants[1].id, operatorConsent: true });
+    const privateLetter = await letter('지정수신자본문', { recipientId: memory.state!.participants[1].id });
     expect(privateLetter.status).toBe(201);
     const opened = await settings({ readingOpen: true });
     expect(opened.body.event).toMatchObject({ writingOpen: false, readingOpen: true, phase: 'revealed', expiresAt: null });
@@ -148,23 +148,29 @@ describe('manual organizer controls through actual route transactions', () => {
     expect((await request('letters?mode=mine', { cookie: participantCookie })).status).toBe(410);
   });
 
-  it('admits private operator access only after explicit consent and protects legacy private bodies', async () => {
+  it('never exposes private bodies to management, including old operator-readable records', async () => {
     const recipientId = memory.state!.participants[1].id;
-    expect((await letter('미동의개인본문', { recipientId, operatorConsent: false })).status).toBe(400);
-    const consented = await letter('운영진동의개인본문', { recipientId, operatorConsent: true }); expect(consented.status).toBe(201);
-    const legacy = write(memory.state!, 0, 1, '기존보호개인본문'); delete legacy.operatorReadable;
+    const created = await letter('수신자전용개인본문', { recipientId, senderVisibility: 'named' }); expect(created.status).toBe(201);
+    const legacy = write(memory.state!, 0, 1, '기존보호개인본문'); Object.assign(legacy, { operatorReadable: true });
     await letter('공개전전체본문');
-    const admin = await request('admin', { cookie: operator() });
-    expect(admin.body.letters.find((entry: { id: string }) => entry.id === consented.body.letter.id).body).toBe('운영진동의개인본문');
-    expect(admin.body.letters.find((entry: { id: string }) => entry.id === legacy.id).body).toBe('');
-    expect(admin.body.letters.some((entry: { body: string }) => entry.body === '공개전전체본문')).toBe(false);
-    expect((await request(`letters/${consented.body.letter.id}`, { cookie: attendee(1) })).status).toBe(403);
+    const before = await request('admin', { cookie: operator() });
+    for (const id of [created.body.letter.id, legacy.id]) {
+      const entry = before.body.letters.find((entry: { id: string }) => entry.id === id);
+      expect(entry.body).toBe('');
+      for (const key of ['operatorReadable', 'senderVisibility', 'senderName', 'authorId']) expect(entry).not.toHaveProperty(key);
+    }
+    expect(before.body.letters.some((entry: { body: string }) => entry.body === '공개전전체본문')).toBe(false);
+    expect((await request(`letters/${created.body.letter.id}`, { cookie: attendee(1) })).status).toBe(403);
     expect((await request('letters?mode=public', { cookie: operator() })).body.letters).toEqual([]);
+    await settings({ readingOpen: true });
+    const after = await request('admin', { cookie: operator() });
+    for (const id of [created.body.letter.id, legacy.id]) expect(after.body.letters.find((entry: { id: string }) => entry.id === id).body).toBe('');
+    expect((await request(`letters/${created.body.letter.id}`, { cookie: attendee(1) })).body.letter).toMatchObject({ body: '수신자전용개인본문', senderVisibility: 'named', senderName: '실명0' });
   });
 
   it('keeps public event metadata free of credentials, real names and private body/mapping fields', async () => {
     const issued = await request('admin/codes', { method: 'POST', cookie: operator(), input: { count: 2 } });
-    await letter('공개금지개인본문', { recipientId: memory.state!.participants[1].id, operatorConsent: true });
+    await letter('공개금지개인본문', { recipientId: memory.state!.participants[1].id });
     const event = await request('event'); const serialized = JSON.stringify(event.body);
     expect(event.body.me).toBeNull();
     for (const key of ['participationCodes', 'codeStats', 'codes', 'claimedBy', 'encryptedCode', 'codeHash', 'authorId', 'recipientId', 'operatorReadable']) expect(event.body).not.toHaveProperty(key);

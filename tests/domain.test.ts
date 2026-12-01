@@ -184,7 +184,7 @@ describe('letter ownership and publication authorization', () => {
     expect(listLetters(state, recipient.id, 'inbox', CLOSE).map(l => l.body)).toEqual(['비밀본문']);
     expect(listLetters(state, outsider.id, 'inbox', CLOSE)).toEqual([]);
     expect(listLetters(state, outsider.id, 'public', CLOSE).map(l => l.body)).toEqual(['전체본문']);
-    expect(getLetter(state, recipient.id, personal.id, CLOSE)).toEqual({ id: personal.id, body: '비밀본문', ornament: 'star', recipientId: 'private', createdAt: new Date(OPEN).toISOString(), operatorReadable: true });
+    expect(getLetter(state, recipient.id, personal.id, CLOSE)).toEqual({ id: personal.id, body: '비밀본문', ornament: 'star', recipientId: 'private', createdAt: new Date(OPEN).toISOString(), senderVisibility: 'anonymous' });
     expect(getLetter(state, outsider.id, publicLetter.id, CLOSE).body).toBe('전체본문');
     expect(getLetter(state, author.id, personal.id, CLOSE).recipientName).toBe('실명1');
     status(() => getLetter(state, outsider.id, personal.id, CLOSE), 403);
@@ -327,50 +327,90 @@ describe('one-person-one-ball lucky draw', () => {
   });
 });
 
-describe('transparent private-letter operator consent', () => {
-  it('requires an explicit boolean opt-in and ignores a forged stored-readable flag', () => {
-    const state = fixture(); const author = state.participants[0].id; const recipientId = state.participants[1].id;
-    for (const operatorConsent of [undefined, false, 'true', 1, {}]) {
-      status(() => saveLetter(state, author, { body: '개인본문', ornament: 'heart', recipientId, operatorConsent, operatorReadable: true }), 400);
+describe('private-letter sender choice', () => {
+  it('defaults to anonymous and never honors forged sender or operator fields', () => {
+    const state = fixture(); const author = state.participants[0].id;
+    const letter = saveLetter(state, author, { body: '익명본문', ornament: 'heart', recipientId: state.participants[1].id,
+      operatorConsent: true, operatorReadable: true, senderName: '가짜이름', authorId: state.participants[2].id });
+    expect(letter.authorId).toBe(author);
+    expect(letter.senderVisibility).toBe('anonymous');
+    expect(letter).not.toHaveProperty('operatorReadable');
+    expect(letter).not.toHaveProperty('senderName');
+    reveal(state);
+    const received = getLetter(state, state.participants[1].id, letter.id);
+    expect(received.body).toBe('익명본문');
+    expect(received.senderVisibility).toBe('anonymous');
+    for (const key of ['authorId', 'senderName', 'operatorReadable', 'recipientName']) expect(received).not.toHaveProperty(key);
+    expect(JSON.stringify(received)).not.toContain('실명0');
+  });
+
+  it('rejects invalid sender choices rather than coercing them', () => {
+    const state = fixture();
+    for (const senderVisibility of [null, true, false, 'realname', 'named ', 1, {}, ['named']]) {
+      status(() => saveLetter(state, state.participants[0].id, { body: '본문', ornament: 'star', recipientId: state.participants[1].id, senderVisibility }), 400);
     }
     expect(state.letters).toEqual([]);
   });
 
-  it('discloses private operator access to the author and authorized recipient, with no flag on public letters', () => {
-    const state = fixture(); const letter = write(state, 0, 1);
-    expect(letter.operatorReadable).toBe(true);
-    expect(safeLetter(letter, state, true).operatorReadable).toBe(true);
-    expect(safeLetter(letter, state, false).operatorReadable).toBe(true);
+  it('discloses only the server account real name when the author opts in', () => {
+    const state = fixture(); const author = state.participants[0]; const recipient = state.participants[1];
+    const letter = saveLetter(state, author.id, { body: '실명본문', ornament: 'bell', recipientId: recipient.id,
+      senderVisibility: 'named', senderName: '위조한 이름', authorId: state.participants[2].id });
+    expect(listLetters(state, author.id, 'mine')[0]).toMatchObject({ senderVisibility: 'named', senderName: author.realName, recipientName: recipient.realName });
+    status(() => getLetter(state, recipient.id, letter.id), 403);
     reveal(state);
-    expect(getLetter(state, state.participants[1].id, letter.id).operatorReadable).toBe(true);
-    expect(listLetters(state, state.participants[1].id, 'inbox')[0].operatorReadable).toBe(true);
+    const received = getLetter(state, recipient.id, letter.id);
+    expect(received).toMatchObject({ senderVisibility: 'named', senderName: author.realName, recipientId: 'private' });
+    for (const key of ['authorId', 'operatorReadable', 'recipientName']) expect(received).not.toHaveProperty(key);
+    expect(listLetters(state, recipient.id, 'inbox')[0]).toEqual(received);
+    expect(listLetters(state, state.participants[2].id, 'inbox')).toEqual([]);
+    expect(listLetters(state, state.participants[2].id, 'public')).toEqual([]);
     status(() => getLetter(state, state.participants[2].id, letter.id), 403);
-    const publicLetter = { ...letter, recipientId: null };
-    expect(safeLetter(publicLetter, state, true)).not.toHaveProperty('operatorReadable');
-    expect(safeLetter(publicLetter, state, false)).not.toHaveProperty('operatorReadable');
+    expect(JSON.stringify(eventView(state, null, true))).not.toContain(author.realName);
   });
 
-  it('keeps legacy private letters protected until the author consciously edits with consent', () => {
-    const state = fixture(); const legacy = write(state, 0, 1, '기존비공개본문'); delete legacy.operatorReadable;
-    const owner = state.participants[0].id;
-    expect(safeLetter(legacy, state, true).operatorReadable).toBe(false);
-    setReadingOpen(state, true);
-    expect(getLetter(state, state.participants[1].id, legacy.id).operatorReadable).toBe(false);
-    expect(listLetters(state, state.participants[1].id, 'inbox')[0].operatorReadable).toBe(false);
-    setWritingOpen(state, true); setReadingOpen(state, false);
-    expect(legacy).not.toHaveProperty('operatorReadable');
-    const input = { body: '수정한본문', ornament: 'gift', recipientId: state.participants[1].id };
-    status(() => saveLetter(state, owner, input, legacy.id), 400);
-    expect(legacy.body).toBe('기존비공개본문'); expect(legacy).not.toHaveProperty('operatorReadable');
-    saveLetter(state, owner, { ...input, operatorConsent: true }, legacy.id);
-    expect(legacy.body).toBe('수정한본문'); expect(legacy.operatorReadable).toBe(true);
+  it('keeps every legacy private letter anonymous regardless of old consent', () => {
+    for (const operatorReadable of [undefined, false, true]) {
+      const state = fixture(); const legacy = write(state, 0, 1, '기존비공개본문');
+      delete legacy.senderVisibility; legacy.operatorReadable = operatorReadable;
+      setReadingOpen(state, true);
+      for (const received of [safeLetter(legacy, state, true), getLetter(state, state.participants[1].id, legacy.id), listLetters(state, state.participants[1].id, 'inbox')[0]]) {
+        expect(received.senderVisibility).toBe('anonymous');
+        expect(received).not.toHaveProperty('senderName'); expect(received).not.toHaveProperty('operatorReadable');
+      }
+    }
   });
 
-  it('does not retain a private consent flag when the owner changes a letter to public', () => {
+  it('applies each explicit choice on edit and clears identity when changing to public', () => {
+    const state = fixture(); const author = state.participants[0].id; const letter = write(state, 0, 1);
+    const fields = { body: '수정한본문', ornament: 'gift', recipientId: state.participants[1].id };
+    saveLetter(state, author, { ...fields, senderVisibility: 'named' }, letter.id);
+    expect(safeLetter(letter, state, true).senderName).toBe('실명0');
+    saveLetter(state, author, { ...fields, senderVisibility: 'anonymous' }, letter.id);
+    expect(safeLetter(letter, state, true)).not.toHaveProperty('senderName');
+    letter.operatorReadable = true;
+    saveLetter(state, author, { ...fields, senderVisibility: 'named' }, letter.id);
+    expect(letter).not.toHaveProperty('operatorReadable');
+    saveLetter(state, author, { ...fields, recipientId: null, senderVisibility: 'named' }, letter.id);
+    expect(letter.senderVisibility).toBeUndefined();
+    expect(safeLetter(letter, state, true)).not.toHaveProperty('senderName');
+    expect(safeLetter(letter, state, false)).not.toHaveProperty('senderVisibility');
+    saveLetter(state, author, fields, letter.id);
+    expect(letter.senderVisibility).toBe('anonymous');
+  });
+
+  it('never serializes stored sender fields on public letters or unknown legacy choice values', () => {
     const state = fixture(); const letter = write(state, 0, 1);
-    const changed = saveLetter(state, state.participants[0].id, { body: '이제전체편지', ornament: 'star', recipientId: null, operatorReadable: true }, letter.id);
-    expect(changed.recipientId).toBeNull(); expect(changed.operatorReadable).toBeUndefined();
-    expect(safeLetter(changed, state, true)).not.toHaveProperty('operatorReadable');
+    Object.assign(letter, { senderVisibility: 'unexpected', senderName: '실명누출', operatorReadable: true });
+    expect(safeLetter(letter, state, false)).toMatchObject({ senderVisibility: 'anonymous' });
+    expect(safeLetter(letter, state, false)).not.toHaveProperty('senderName');
+    letter.recipientId = null; letter.senderVisibility = 'named';
+    for (const owner of [false, true]) {
+      const value = safeLetter(letter, state, owner);
+      for (const key of ['senderVisibility', 'senderName', 'authorId', 'operatorReadable']) expect(value).not.toHaveProperty(key);
+    }
+    letter.recipientId = state.participants[1].id; letter.authorId = 'missing';
+    expect(safeLetter(letter, state, false)).not.toHaveProperty('senderName');
   });
 });
 

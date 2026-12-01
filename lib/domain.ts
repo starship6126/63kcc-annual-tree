@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { Draw, EventView, Letter, Ornament, Participant, Phase, Ticket } from './types';
+import type { Draw, EventView, Letter, Ornament, Participant, Phase, SenderVisibility, Ticket } from './types';
 import { RACE_DURATION_MS, simulateDrawRace } from './draw-race';
 
 export const OPENS_AT = '2026-12-19T19:00:00+09:00';
@@ -7,7 +7,11 @@ export const CLOSES_AT = '2026-12-19T22:00:00+09:00';
 export const RETENTION_MS = 72 * 60 * 60 * 1000;
 export const ORNAMENTS: Ornament[] = ['bauble', 'star', 'heart', 'gift', 'bell', 'snow'];
 export interface Member extends Participant { codeHash: string; nicknameKey: string; ticketId: string }
-export interface StoredLetter extends Letter { authorId: string }
+export interface StoredLetter extends Letter {
+  authorId: string;
+  /** Legacy metadata only. This flag never grants operator access. */
+  operatorReadable?: boolean;
+}
 export interface State {
   revision: number; revealedAt: string | null; expired: boolean; writingOpen?: boolean; readingOpen?: boolean;
   codes: { hash: string; claimedBy: string | null; id?: string; encryptedCode?: string; createdAt?: string }[];
@@ -84,8 +88,10 @@ export function letterInput(state: State, input: Record<string, unknown>) {
   if (!ORNAMENTS.includes(input.ornament as Ornament)) throw new AppError(400, '트리 장식을 선택해주세요.');
   const recipientId = input.recipientId === null || input.recipientId === undefined ? null : input.recipientId;
   if (recipientId !== null && (typeof recipientId !== 'string' || !state.participants.some(p => p.id === recipientId))) throw new AppError(400, '받는 사람을 다시 선택해주세요.');
-  if (recipientId !== null && input.operatorConsent !== true) throw new AppError(400, '개인편지는 수신자와 운영진이 내용을 확인할 수 있다는 안내에 동의해주세요.');
-  return { body, ornament: input.ornament as Ornament, recipientId: recipientId as string | null, operatorReadable: recipientId !== null ? true : undefined };
+  if (input.senderVisibility !== undefined && input.senderVisibility !== 'anonymous' && input.senderVisibility !== 'named')
+    throw new AppError(400, '보내는 이름의 공개 여부를 선택해주세요.');
+  const senderVisibility: SenderVisibility | undefined = recipientId !== null ? input.senderVisibility === 'named' ? 'named' : 'anonymous' : undefined;
+  return { body, ornament: input.ornament as Ornament, recipientId: recipientId as string | null, senderVisibility };
 }
 export function saveLetter(state: State, memberId: string, input: Record<string, unknown>, id?: string, now = Date.now()): StoredLetter {
   assertWriting(state, now); memberFor(state, memberId);
@@ -94,7 +100,9 @@ export function saveLetter(state: State, memberId: string, input: Record<string,
     const old = state.letters.find(l => l.id === id && l.authorId === memberId);
     if (!old) throw new AppError(404, '편지를 찾을 수 없어요.');
     if (old.hidden) throw new AppError(403, '운영자가 숨긴 편지는 수정할 수 없어요.');
-    Object.assign(old, fields); return old;
+    Object.assign(old, fields);
+    delete old.operatorReadable; delete old.senderName;
+    return old;
   }
   const letter: StoredLetter = { id: randomUUID(), authorId: memberId, ...fields, createdAt: new Date(now).toISOString(), hidden: false };
   state.letters.push(letter); return letter;
@@ -107,7 +115,13 @@ export function removeLetter(state: State, memberId: string, id: string, now = D
 }
 export function safeLetter(letter: StoredLetter, state: State, owner: boolean): Letter {
   const value: Letter = { id: letter.id, body: letter.body, ornament: letter.ornament, recipientId: letter.recipientId ? 'private' : null, createdAt: letter.createdAt };
-  if (letter.recipientId !== null) value.operatorReadable = letter.operatorReadable === true;
+  if (letter.recipientId !== null) {
+    value.senderVisibility = letter.senderVisibility === 'named' ? 'named' : 'anonymous';
+    if (value.senderVisibility === 'named') {
+      const author = state.participants.find(p => p.id === letter.authorId);
+      if (author) value.senderName = author.realName;
+    }
+  }
   if (owner) {
     value.recipientId = letter.recipientId; value.recipientName = state.participants.find(p => p.id === letter.recipientId)?.realName; value.hidden = letter.hidden;
   }

@@ -2,7 +2,11 @@ export type Ornament = 'bauble' | 'star' | 'heart' | 'gift' | 'bell' | 'snow';
 export type Phase = 'upcoming' | 'writing' | 'closed' | 'revealed' | 'expired';
 export interface Person { id: string; name: string }
 export interface Participant { id: string; realName: string; nickname: string }
-export interface Letter { id: string; body: string; ornament: Ornament; recipientId: string | null; recipientName?: string; createdAt: string; hidden?: boolean; operatorReadable?: boolean }
+export type SenderVisibility = 'anonymous' | 'named';
+export interface Letter {
+  id: string; body: string; ornament: Ornament; recipientId: string | null; recipientName?: string;
+  createdAt: string; hidden?: boolean; senderVisibility?: SenderVisibility; senderName?: string;
+}
 export interface Ticket { id: string; nickname: string; ornament: Ornament }
 export interface DrawFinish { ticketId: string; timeMs: number; rank: number }
 export interface Draw {

@@ -118,7 +118,7 @@ describe('write endpoints and safe errors', () => {
 
   it('returns only a new letter ID and enforces owner-only edit/delete', async () => {
     const state = memory.state!; const own = cookie('member');
-    const create = await request('letters', { method: 'POST', cookie: own, input: { body: '첫본문', ornament: 'heart', recipientId: state.participants[1].id, operatorConsent: true } });
+    const create = await request('letters', { method: 'POST', cookie: own, input: { body: '첫본문', ornament: 'heart', recipientId: state.participants[1].id } });
     expect(create.res.status).toBe(201); expect(Object.keys(create.data.letter)).toEqual(['id']);
     const id = create.data.letter.id;
     expect((await request(`letters/${id}`, { method: 'PATCH', cookie: cookie('member', state.participants[2].id), input: { body: '가로채기', ornament: 'star' } })).res.status).toBe(404);

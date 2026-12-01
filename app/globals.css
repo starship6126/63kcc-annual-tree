@@ -318,6 +318,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .recipient-toggle button { display: flex; flex: 1; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px; border-radius: 4px; background: none; color: var(--text-muted); font-size: 14px; line-height: 1.5; }
 .recipient-toggle button.selected { background: var(--surface-raised); color: var(--text); }
 .recipient-search { display: flex; flex-direction: column; gap: 12px; }
+.sender-visibility { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.sender-visibility legend { margin-bottom: 8px; color: var(--text-secondary); font-size: 14px; line-height: 1.5; }
+.sender-option { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--ink); cursor: pointer; }
+.sender-option.selected { border-color: var(--gold); }
+.sender-option:focus-within { outline: 2px solid var(--gold); outline-offset: 3px; }
+.sender-option input { flex: 0 0 18px; width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--gold); }
+.sender-option > span { display: grid; gap: 4px; min-width: 0; }
+.sender-option strong { color: var(--text); font-size: 14px; font-weight: 500; line-height: 1.5; }
+.sender-option > span > span { color: var(--text-muted); font-size: 12px; line-height: 1.7; }
+
 .selected-person { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; padding: 4px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--ink); font-size: 14px; }
 .selected-person > span { display: flex; align-items: center; gap: 8px; }
 .selected-person button { min-height: 44px; padding: 8px 0; background: none; color: var(--text-secondary); font-size: 12px; text-decoration: underline; white-space: nowrap; }
