@@ -57,8 +57,8 @@ describe('management letter lists redact private bodies', () => {
       const entry = result.data.letters.find((letter: { id: string }) => letter.id === old.id);
       expect(entry.body).toBe('');
       expect(entry.recipientId).toBe('private');
-      expect(entry).toMatchObject({ senderName: memory.state!.participants[0].realName, recipientName: memory.state!.participants[1].realName });
-      for (const field of ['operatorReadable', 'senderVisibility', 'authorId', 'senderId']) expect(entry).not.toHaveProperty(field);
+      expect(entry).toMatchObject({ senderName: memory.state!.participants[0].realName, recipientName: memory.state!.participants[1].realName, senderVisibility: 'named' });
+      for (const field of ['operatorReadable', 'authorId', 'senderId']) expect(entry).not.toHaveProperty(field);
       expect(JSON.stringify(entry)).not.toContain('LEGACY-PRIVATE-SENTINEL');
       expect(JSON.stringify(entry)).not.toContain('STORED-FORGED-NAME');
       expect(JSON.stringify(entry)).not.toContain(memory.state!.participants[0].id);
@@ -121,8 +121,8 @@ describe('private sender identity is chosen by the author and disclosed only to 
       const privateList = await request('admin/private/letters', { cookie: unlocked(cookie) });
       const entry = privateList.data.letters.find((entry: { id: string }) => entry.id === id);
       expect(entry.body).toBe('');
-      expect(entry).toMatchObject({ senderName: '실명0', recipientName: '실명1' });
-      for (const field of ['senderVisibility', 'authorId', 'operatorReadable']) expect(entry).not.toHaveProperty(field);
+      expect(entry).toMatchObject({ senderName: '실명0', recipientName: '실명1', senderVisibility: 'named' });
+      for (const field of ['authorId', 'operatorReadable']) expect(entry).not.toHaveProperty(field);
     }
   });
 

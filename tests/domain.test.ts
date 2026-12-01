@@ -243,15 +243,20 @@ describe('letter ownership and publication authorization', () => {
 });
 
 describe('one-person-one-ball lucky draw', () => {
-  it('blocks a new draw while writing is reopened or reading is closed', () => {
-    const state = fixture(3); for (let index = 0; index < 3; index++) write(state, index);
-    reveal(state, OPEN); setWritingOpen(state, true);
-    status(() => drawWinners(state, OPEN), 403); expect(state.draw).toBeNull();
-    setWritingOpen(state, false); setReadingOpen(state, false);
-    status(() => drawWinners(state, OPEN), 403); expect(state.draw).toBeNull();
-    setReadingOpen(state, true);
-    expect(drawWinners(state, OPEN)).toMatchObject({ status: 'running', winners: [] });
-  });
+  it.each([[true, false, 'writing'], [false, false, 'closed'], [true, true, 'revealed'], [false, true, 'revealed']] as const)(
+    'starts a registered-account race with writingOpen=%s readingOpen=%s without changing phase %s', (writingOpen, readingOpen, expectedPhase) => {
+      const state = fixture(4); state.writingOpen = writingOpen; state.readingOpen = readingOpen;
+      const before = structuredClone(state);
+      const draw = drawWinners(state, OPEN);
+      expect(draw).toMatchObject({ status: 'running', winners: [], engineVersion: 1 });
+      expect(draw.entrants.map(ticket => ticket.id)).toEqual(state.participants.map(member => member.ticketId));
+      expect(draw.entrants.every(ticket => ticket.ornament === 'bauble')).toBe(true);
+      expect(phase(state, OPEN)).toBe(expectedPhase);
+      expect(state).toEqual({ ...before, draw });
+      expect(drawWinners(state, OPEN + 1000)).toBe(draw);
+      expect(state.writingOpen).toBe(writingOpen); expect(state.readingOpen).toBe(readingOpen); expect(state.revealedAt).toBe(before.revealedAt);
+    },
+  );
   it('includes every admitted participant once regardless of letter count, visibility or no letters', () => {
     const state = fixture(5);
     write(state, 0); write(state, 0, 1); write(state, 0, 2);
@@ -266,19 +271,21 @@ describe('one-person-one-ball lucky draw', () => {
     expect(tickets.every(t => !('codeHash' in t) && !('body' in t) && t.nickname === t.realName)).toBe(true);
   });
 
-  it('requires manual release and three eligible people', () => {
-    const state = fixture(2); write(state, 0); write(state, 1);
-    status(() => drawWinners(state, OPEN), 403);
-    status(() => drawWinners(state, CLOSE), 403);
-    reveal(state, CLOSE);
+  it.each([0, 1, 2])('requires at least three registered accounts when only %i have joined', count => {
+    const state = fixture(count); const before = structuredClone(state);
+    status(() => drawWinners(state, OPEN), 400);
     status(() => drawWinners(state, CLOSE), 400);
-    expect(state.draw).toBeNull();
+    expect(state).toEqual(before);
+  });
+
+  it('rejects an expired event even when enough accounts exist and reading has not opened', () => {
+    const state = fixture(3); state.expired = true; const before = structuredClone(state);
+    status(() => drawWinners(state, OPEN), 410); expect(state).toEqual(before);
   });
 
   it('starts a race for three admitted participants who have never submitted a letter', () => {
     const state = fixture(3);
     expect(eventView(state, null, false).stats).toMatchObject({ letters: 0, participants: 3, eligible: 3 });
-    reveal(state, CLOSE);
     expect(drawWinners(state, CLOSE).entrants).toEqual(state.participants.map(member => ({
       id: member.ticketId, realName: member.realName, nickname: member.realName, ornament: 'bauble',
     })));

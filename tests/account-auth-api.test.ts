@@ -227,20 +227,28 @@ describe('organizer participant data, CSV and password reset', () => {
     expect((await request('admin/participants/export.csv', { cookie: memberCookie(member.sessionToken!) })).status).toBe(401);
   });
 
-  it('requires admin, a current private PIN grant, matching ticket confirmation and same-site origin before resetting anything', async () => {
+  it('requires an actual admin session, matching ticket confirmation and same-site origin before resetting anything', async () => {
     const { member, cookie } = await signup(); const before = structuredClone(memory.state!.participants);
     const path = `admin/participants/${member.ticketId}/password`; const input = { password: 'new', passwordConfirm: 'new', confirm: member.ticketId };
     for (const denied of [undefined, cookie, `kcc_private_admin=${signSession('operator', 'private-admin')}`]) expect((await request(path, { method: 'POST', cookie: denied, input })).status).toBe(401);
-    expect((await request(path, { method: 'POST', cookie: admin(), input })).status).toBe(403);
-    const forgedScope = `${admin()}; kcc_private_admin=${signSession('operator', 'member')}`;
-    expect((await request(path, { method: 'POST', cookie: forgedScope, input })).status).toBe(403);
-    expect((await request(path, { method: 'POST', cookie: privateAdmin(), input, origin: 'https://attacker.example' })).status).toBe(403);
-    expect((await request(path, { method: 'POST', cookie: privateAdmin(), input: { ...input, confirm: 'other-ticket' } })).status).toBe(400);
-    expect((await request(path, { method: 'POST', cookie: privateAdmin(), input: { ...input, passwordConfirm: 'wrong' } })).status).toBe(400);
-    expect((await request(`admin/participants/${member.id}/password`, { method: 'POST', cookie: privateAdmin(), input: { ...input, confirm: member.id } })).status).toBe(404);
-    const expiredGrant = privateAdmin(); vi.setSystemTime(OPEN + 15 * 60 * 1000);
-    expect((await request(path, { method: 'POST', cookie: expiredGrant, input })).status).toBe(403);
+    const forgedAdmin = `kcc_admin=${signSession('operator', 'member')}`;
+    expect((await request(path, { method: 'POST', cookie: forgedAdmin, input })).status).toBe(401);
+    expect((await request(path, { method: 'POST', cookie: admin(), input, origin: 'https://attacker.example' })).status).toBe(403);
+    expect((await request(path, { method: 'POST', cookie: admin(), input: { ...input, confirm: 'other-ticket' } })).status).toBe(400);
+    expect((await request(path, { method: 'POST', cookie: admin(), input: { ...input, passwordConfirm: 'wrong' } })).status).toBe(400);
+    expect((await request(`admin/participants/${member.id}/password`, { method: 'POST', cookie: admin(), input: { ...input, confirm: member.id } })).status).toBe(404);
+    const expiredAdmin = admin(); vi.setSystemTime(OPEN + 24 * 60 * 60 * 1000);
+    expect((await request(path, { method: 'POST', cookie: expiredAdmin, input })).status).toBe(401);
     expect(memory.state!.participants).toEqual(before);
+  });
+
+  it('resets with an expired private PIN grant while the separate private-letter scope stays locked', async () => {
+    const { member } = await signup(); const cookie = privateAdmin();
+    vi.setSystemTime(OPEN + 15 * 60 * 1000);
+    const reset = await request(`admin/participants/${member.ticketId}/password`, { method: 'POST', cookie, input: { confirm: member.ticketId, password: 'new', passwordConfirm: 'new' } });
+    expect(reset.status).toBe(200); expect(reset.data).toEqual({ reset: true });
+    expect((await request('admin/private/letters', { cookie })).status).toBe(403);
+    expect((await login('겨울별', 'new')).status).toBe(200);
   });
 
   it('rotates all prior sessions on reset while preserving account IDs, letters, slots and the saved draw', async () => {
@@ -249,7 +257,7 @@ describe('organizer participant data, CSV and password reset', () => {
     const letter = saveLetter(memory.state!, target.id, { body: '기존장식본문', ornament: 'star' });
     reveal(memory.state!, OPEN); drawWinners(memory.state!, OPEN);
     const before = structuredClone(memory.state!); const path = `admin/participants/${target.ticketId}/password`;
-    const reset = await request(path, { method: 'POST', cookie: privateAdmin(), input: { confirm: target.ticketId, password: 'new', passwordConfirm: 'new' } });
+    const reset = await request(path, { method: 'POST', cookie: admin(), input: { confirm: target.ticketId, password: 'new', passwordConfirm: 'new' } });
     expect(reset.status).toBe(200); expect(reset.data).toEqual({ reset: true }); expect(reset.headers.get('set-cookie')).toBeNull();
     expect(memory.state!.letters).toEqual(before.letters); expect(memory.state!.draw).toEqual(before.draw); expect(memory.state!.nextTreeSlot).toBe(before.nextTreeSlot);
     expect(memory.state!.participants[0].id).toBe(target.id); expect(memory.state!.participants[0].ticketId).toBe(target.ticketId);
@@ -267,18 +275,18 @@ describe('organizer participant data, CSV and password reset', () => {
     const { member } = await signup(); const replacementHash = await hashPassword('other-reset');
     memory.conflictAtWrite = memory.writes + 1;
     memory.conflictUpdate = state => { const current = state.participants[0]; current.passwordHash = replacementHash; current.sessionToken = 'other-reset-token'; };
-    const reset = await request(`admin/participants/${member.ticketId}/password`, { method: 'POST', cookie: privateAdmin(), input: { confirm: member.ticketId, password: 'stale-reset', passwordConfirm: 'stale-reset' } });
+    const reset = await request(`admin/participants/${member.ticketId}/password`, { method: 'POST', cookie: admin(), input: { confirm: member.ticketId, password: 'stale-reset', passwordConfirm: 'stale-reset' } });
     expect(reset.status).toBe(409); expect(memory.state!.participants[0].passwordHash).toBe(replacementHash);
     expect((await login('겨울별', 'other-reset')).status).toBe(200); expect((await login('겨울별', 'stale-reset')).status).toBe(401);
   });
 
-  it('rechecks PIN grant expiry after asynchronous hashing before committing a reset', async () => {
+  it('rechecks admin session expiry after asynchronous hashing before committing a reset', async () => {
     const { member } = await signup(); const previous = structuredClone(memory.state!.participants);
     const actualHash = passwords.hashPassword;
     vi.spyOn(passwords, 'hashPassword').mockImplementationOnce(async password => {
-      const hash = await actualHash(password); vi.setSystemTime(OPEN + 15 * 60 * 1000); return hash;
+      const hash = await actualHash(password); vi.setSystemTime(OPEN + 24 * 60 * 60 * 1000); return hash;
     });
-    const reset = await request(`admin/participants/${member.ticketId}/password`, { method: 'POST', cookie: privateAdmin(), input: { confirm: member.ticketId, password: 'new', passwordConfirm: 'new' } });
-    expect(reset.status).toBe(403); expect(memory.state!.participants).toEqual(previous);
+    const reset = await request(`admin/participants/${member.ticketId}/password`, { method: 'POST', cookie: admin(), input: { confirm: member.ticketId, password: 'new', passwordConfirm: 'new' } });
+    expect(reset.status).toBe(401); expect(memory.state!.participants).toEqual(previous);
   });
 });

@@ -95,6 +95,7 @@ async function handleGet(req: NextRequest, path: string[]) {
   assertAlive(state);
   if (joined === 'admin/private/letters') return json({ letters: state.letters.filter(l => l.recipientId !== null).map(l => ({
     id: l.id, body: '', ornament: l.ornament, recipientId: 'private', createdAt: l.createdAt, hidden: l.hidden,
+    senderVisibility: l.senderVisibility === 'named' ? 'named' : 'anonymous',
     senderName: state.participants.find(p => p.id === l.authorId)?.realName,
     recipientName: state.participants.find(p => p.id === l.recipientId)?.realName,
   })) });
@@ -103,7 +104,8 @@ async function handleGet(req: NextRequest, path: string[]) {
     if (!letter) throw new AppError(404, '편지를 찾을 수 없어요.');
     if (letter.recipientId !== null) privateAdmin(req);
     return json({ letter: { id: letter.id, body: letter.body, ornament: letter.ornament,
-      recipientId: letter.recipientId === null ? null : 'private', createdAt: letter.createdAt, hidden: letter.hidden } });
+      recipientId: letter.recipientId === null ? null : 'private', createdAt: letter.createdAt, hidden: letter.hidden,
+      ...(letter.recipientId !== null ? { senderVisibility: letter.senderVisibility === 'named' ? 'named' : 'anonymous' } : {}) } });
   }
   if (joined === 'people') {
     member(req, state);
@@ -180,7 +182,6 @@ async function handleWrite(req: NextRequest, path: string[]) {
     admin(req);
     if (path[1] === 'codes') removedCodeAdmission();
     if (req.method === 'POST' && path.length === 4 && path[1] === 'participants' && path[3] === 'password') {
-      privateAdmin(req);
       if (input.confirm !== path[2]) throw new AppError(400, '비밀번호를 초기화할 참여자를 다시 확인해주세요.');
       const password = passwordInput(input);
       const current = await readState(); assertAlive(current);
@@ -189,7 +190,7 @@ async function handleWrite(req: NextRequest, path: string[]) {
       const expectedHash = target.passwordHash; const expectedSessionToken = target.sessionToken;
       const passwordHash = await hashPassword(password);
       await transact(state => {
-        privateAdmin(req); assertAlive(state);
+        admin(req); assertAlive(state);
         const latest = state.participants.find(participant => participant.ticketId === path[2]);
         if (!latest) throw new AppError(404, '참여자를 찾을 수 없어요.');
         setAccountPassword(state, latest.id, expectedHash, passwordHash, expectedSessionToken);

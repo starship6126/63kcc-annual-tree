@@ -5,7 +5,7 @@ import { X } from 'lucide-react';
 import type { Ornament } from '../lib/types';
 import StageOrnament from './StageOrnament';
 
-export function Modal({ title, onClose, children, wide = false, className = '', dismissible = true }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string; dismissible?: boolean }) {
+export function Modal({ title, onClose, children, wide = false, className = '', dismissible = true, hideTitle = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string; dismissible?: boolean; hideTitle?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -16,7 +16,7 @@ export function Modal({ title, onClose, children, wide = false, className = '', 
     return () => { dialog?.close(); document.body.style.overflow = original; };
   }, []);
   return <dialog ref={ref} className={['modal', wide && 'modal-wide', className].filter(Boolean).join(' ')} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); if (dismissible) onClose(); }} onClick={event => { if (dismissible && event.target === event.currentTarget) { const rect = event.currentTarget.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) onClose(); } }}>
-    <div className="modal-heading"><h2 id={titleId}>{title}</h2>{dismissible ? <button type="button" className="icon-button" onClick={onClose} aria-label="닫기"><X size={21} /></button> : null}</div>
+    <div className="modal-heading" style={hideTitle ? { justifyContent: 'flex-end' } : undefined}><h2 id={titleId} className={hideTitle ? 'sr-only' : undefined}>{title}</h2>{dismissible ? <button type="button" className="icon-button" onClick={onClose} aria-label="닫기"><X size={21} /></button> : null}</div>
     {children}
   </dialog>;
 }

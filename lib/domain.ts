@@ -267,7 +267,6 @@ export function setReadingOpen(state: State, open: boolean, now = Date.now()) {
 export function drawWinners(state: State, now = Date.now()): Draw {
   assertAlive(state, now);
   if (state.draw) return isDrawDue(state, now) ? finishDraw(state, now) : state.draw;
-  if (isWritingOpen(state) || !isReadingOpen(state)) throw new AppError(403, '편지 작성을 마감하고 열람을 공개한 뒤 추첨할 수 있어요.');
   const entrants = eligibleTickets(state);
   if (entrants.length < 3) throw new AppError(400, '입장한 참여자가 3명 이상이어야 추첨할 수 있어요.');
   state.draw = { entrants, winners: [], drawnAt: new Date(now).toISOString(), seed: randomBytes(16).toString('hex'), engineVersion: 1, status: 'running' };

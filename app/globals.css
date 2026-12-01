@@ -794,8 +794,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 }
 
 /* Private operations remain available through a quiet, keyboard-accessible lock. */
-.admin-private-lock { position: relative; left: -8px; margin-top: 8px; display: grid; place-items: center; width: 44px; height: 44px; padding: 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); opacity: .35; }
-.admin-private-lock:hover, .admin-private-lock:focus-visible { opacity: 1; background: var(--surface); }
+.admin-private-lock { position: relative; left: -8px; margin-top: 8px; display: block; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 0; background: var(--surface); color: transparent; box-shadow: none; }
+.admin-private-lock:hover { background: var(--surface); box-shadow: none; }
+.admin-private-lock:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; background: var(--surface); box-shadow: none; }
 .admin-private-modal .admin-private-route { margin: 16px 0; }
 .admin-private-modal .moderation-list > .letter-item:first-child { padding-top: 0; }
 
@@ -803,3 +804,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .admin-members-card { grid-column: 1 / -1; }
 .admin-member-table { min-width: 620px; }
 .admin-member-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+.admin-private-sender-mode { display: inline-block; margin-right: 8px; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
+.admin-private-route .admin-private-sender-mode { margin-right: 0; margin-left: 8px; }

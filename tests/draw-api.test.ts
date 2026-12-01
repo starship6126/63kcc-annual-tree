@@ -55,6 +55,36 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('server-authoritative finish-line race protocol', () => {
+  it.each([true, false])('starts an actual account-based race with writingOpen=%s before reading opens and preserves both settings', async writingOpen => {
+    memory.state = fixture(4); memory.state.writingOpen = writingOpen;
+    const before = structuredClone(memory.state);
+    for (const cookie of [undefined, attendee()]) expect((await request('admin/draw', { method: 'POST', cookie })).status).toBe(401);
+    for (const origin of [null, 'https://attacker.example']) expect((await request('admin/draw', { method: 'POST', cookie: operator(), origin })).status).toBe(403);
+    expect(memory.state).toEqual(before); expect(memory.writes).toBe(0);
+    const started = await start({ writingOpen: false, readingOpen: true, seed: 'client-seed' });
+    expect(started.status).toBe(200); expect(started.data.draw).toMatchObject({ status: 'running', winners: [] });
+    expect(started.data.draw.entrants.map((ticket: { id: string }) => ticket.id)).toEqual(before.participants.map(member => member.ticketId));
+    expect(new Set(started.data.draw.entrants.map((ticket: { id: string }) => ticket.id)).size).toBe(4);
+    expect(memory.state).toEqual({ ...before, draw: started.data.draw, revision: before.revision + 1 });
+    const polled = await request('event'); expect(polled.data).toMatchObject({ phase: writingOpen ? 'writing' : 'closed', writingOpen, readingOpen: false, revealedAt: null, draw: started.data.draw });
+    vi.setSystemTime(OPEN + 29_999); expect((await finish()).status).toBe(409);
+    vi.setSystemTime(OPEN + 30_000); const completed = await finish(); expect(completed.status).toBe(200);
+    expect(completed.data.draw).toMatchObject({ status: 'complete', seed: started.data.draw.seed, entrants: started.data.draw.entrants });
+    expect(completed.data.draw.winners).toHaveLength(3);
+    expect(memory.state).toMatchObject({ writingOpen, readingOpen: false, revealedAt: null });
+    expect((await start()).data.draw).toEqual(completed.data.draw);
+  });
+
+  it.each([0, 1, 2])('rejects a fresh official race with only %i registered accounts and does not change settings', async count => {
+    memory.state = fixture(count); const before = structuredClone(memory.state);
+    expect((await start()).status).toBe(400); expect(memory.state).toEqual(before); expect(memory.writes).toBe(0);
+  });
+
+  it('refuses to start an official race after event erasure without reviving participants', async () => {
+    eraseEvent(memory.state!); const before = structuredClone(memory.state);
+    expect((await start()).status).toBe(410); expect(memory.state).toEqual(before); expect(memory.writes).toBe(0);
+  });
+
   it('starts one seeded race with one entrant per person and no preselected winners, ignoring client controls', async () => {
     const result = await start({ seed: 'client-controlled-seed', winners: [{ id: 'attacker' }], entrants: [{ id: 'attacker' }], status: 'complete' });
     expect(result.status).toBe(200);

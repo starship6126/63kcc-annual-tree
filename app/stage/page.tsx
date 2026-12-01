@@ -1,13 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Expand, Snowflake } from 'lucide-react';
 import type { Draw, EventView, Letter } from '../../lib/types';
 import { ornamentPosition } from '../../lib/ornament-layout';
 import { getOrnamentTreePage, getOrnamentTreePageIndex, ORNAMENTS_PER_TREE } from '../../lib/tree-pages';
 import { getPresentationLimits, paginateLetter, shouldAutoPresentDraw } from '../../lib/presentation';
-import { api } from '../../components/api';
+import { api, ApiError } from '../../components/api';
 import { Modal, OrnamentIcon } from '../../components/ui';
 import DrawScreen from '../../components/DrawScreen';
 import StageAtmosphere from '../../components/StageAtmosphere';
@@ -47,6 +47,10 @@ export default function StagePage() {
   const [drawView, setDrawView] = useState<Draw | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [drawError, setDrawError] = useState('');
+  const [adminLoginOpen, setAdminLoginOpen] = useState(false);
+  const [adminKey, setAdminKey] = useState('');
+  const [adminLoginError, setAdminLoginError] = useState('');
   const [lettersError, setLettersError] = useState('');
   const [presentationLimits, setPresentationLimits] = useState({ maxCharacters: 140, maxNewlines: 3 });
   const [treeFrameSize, setTreeFrameSize] = useState<{ width: number; height: number } | null>(null);
@@ -59,24 +63,43 @@ export default function StagePage() {
   const visibleLetterIds = useRef(new Set<string>());
   const eventRequest = useRef(0);
   const eventApplied = useRef(0);
+  const mounted = useRef(false);
+  const viewRef = useRef<EventView | null>(null);
+  const authGeneration = useRef(0);
+  const drawRequest = useRef(0);
+  const busyRef = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; authGeneration.current += 1; drawRequest.current += 1; };
+  }, []);
   const isExpired = useCallback(() => expiredRef.current || Boolean(expiryRef.current && Date.now() >= Date.parse(expiryRef.current)), []);
   const expire = useCallback(() => {
     expiredRef.current = true;
+    authGeneration.current += 1; drawRequest.current += 1; busyRef.current = false;
+    setBusy(false); setAdminLoginOpen(false); setAdminKey(''); setAdminLoginError(''); setDrawError('');
     visibleLetterIds.current.clear();
     setLetters([]); setDrawView(null); setSelectedLetterId(null); setLetterPage(0); setLettersError('');
+    if (viewRef.current) viewRef.current = expiredEvent(viewRef.current);
     setEvent(previous => previous ? expiredEvent(previous) : previous);
   }, []);
 
   const load = useCallback(async () => {
     const request = ++eventRequest.current;
+    const generation = authGeneration.current;
     try {
       const next = await api<EventView>('/api/event');
-      if (request < eventApplied.current) return;
+      if (!mounted.current || generation !== authGeneration.current || request < eventApplied.current) return null;
       eventApplied.current = request;
       expiryRef.current = next.expiresAt ?? expiryRef.current;
       if (next.phase === 'expired' || isExpired()) {
-        setEvent(expiredEvent(next)); expire();
+        viewRef.current = expiredEvent(next); setEvent(expiredEvent(next)); expire(); return null;
       } else {
+        const previous = viewRef.current;
+        if (previous && ((previous.isAdmin && !next.isAdmin) || previous.me?.id !== next.me?.id)) {
+          authGeneration.current += 1; drawRequest.current += 1; busyRef.current = false;
+          setBusy(false); setAdminLoginOpen(false); setAdminKey(''); setAdminLoginError('');
+        }
+        viewRef.current = next;
         setEvent(next);
         const visibleIds = new Set(next.ornaments.map(ornament => ornament.id));
         visibleLetterIds.current = visibleIds;
@@ -88,6 +111,8 @@ export default function StagePage() {
           const latestDraw = next.draw;
           setDrawView(previous => previous?.drawnAt === latestDraw.drawnAt ? latestDraw : previous);
           if (autoPresent && !presentedDraws.current.has(drawnAt)) {
+            drawRequest.current += 1; busyRef.current = false;
+            setBusy(false); setAdminLoginOpen(false); setAdminKey(''); setAdminLoginError('');
             setSelectedLetterId(null); setLetterPage(0); setDrawView(next.draw);
           }
           presentedDraws.current.add(drawnAt);
@@ -95,8 +120,9 @@ export default function StagePage() {
         drawSeenRef.current = { hasLoaded: true, previousDrawnAt: drawnAt };
       }
       setError('');
+      return next;
     }
-    catch (err) { if (request >= eventApplied.current) setError(err instanceof Error ? err.message : '트리 소식을 불러오지 못했어요.'); }
+    catch (err) { if (mounted.current && generation === authGeneration.current && request >= eventApplied.current) setError(err instanceof Error ? err.message : '트리 소식을 불러오지 못했어요.'); return null; }
   }, [expire, isExpired]);
   useEffect(() => {
     void load();
@@ -153,18 +179,87 @@ export default function StagePage() {
     }
   }, [event?.draw?.drawnAt, isExpired]);
 
-  async function startDraw() {
-    if (isExpired()) { expire(); return; }
-    if (event?.draw) { setSelectedLetterId(null); setDrawView(event.draw); return; }
-    setBusy(true); setError('');
+  function presentDraw(draw: Draw) {
+    presentedDraws.current.add(draw.drawnAt);
+    setAdminLoginOpen(false); setAdminKey(''); setAdminLoginError(''); setDrawError('');
+    setSelectedLetterId(null); setLetterPage(0); setDrawView(draw);
+  }
+  function currentDrawRequest(request: number, generation: number) {
+    return mounted.current && request === drawRequest.current && generation === authGeneration.current && !isExpired();
+  }
+  function requireAdmin(message = '') {
+    setSelectedLetterId(null); setAdminKey(''); setAdminLoginError(message); setAdminLoginOpen(true);
+  }
+  function enoughParticipants(view: EventView) {
+    if (view.stats.eligible >= 3) return true;
+    setDrawError(`추첨에는 등록된 참여자가 3명 이상 필요해요. 현재 ${view.stats.eligible}명이 참여할 수 있어요.`);
+    return false;
+  }
+  async function createOfficialDraw(request: number, generation: number) {
+    if (!currentDrawRequest(request, generation)) return;
+    const latest = viewRef.current;
+    if (!latest) { setDrawError('참여자 정보를 불러온 뒤 다시 시도해주세요.'); return; }
+    if (latest.draw) { presentDraw(latest.draw); return; }
+    if (!enoughParticipants(latest)) return;
     try {
       const result = await api<{ draw: Draw }>('/api/admin/draw', { method: 'POST', body: '{}' });
-      if (isExpired()) { expire(); return; }
-      presentedDraws.current.add(result.draw.drawnAt);
-      setSelectedLetterId(null); setLetterPage(0); setDrawView(result.draw); await load();
+      if (!currentDrawRequest(request, generation)) { if (mounted.current && isExpired()) expire(); return; }
+      if (viewRef.current) { const next = { ...viewRef.current, draw: result.draw }; viewRef.current = next; setEvent(next); }
+      presentDraw(result.draw); await load();
     }
-    catch (err) { setError(err instanceof Error ? err.message : '추첨을 시작하지 못했어요.'); }
-    finally { setBusy(false); }
+    catch (err) {
+      if (!currentDrawRequest(request, generation)) return;
+      if (err instanceof ApiError && err.status === 410) { expire(); return; }
+      if (err instanceof ApiError && err.status === 401) {
+        authGeneration.current += 1;
+        if (viewRef.current) { const next = { ...viewRef.current, isAdmin: false }; viewRef.current = next; setEvent(next); }
+        requireAdmin('운영자 인증 후 실제 추첨을 시작할 수 있어요.');
+      } else setDrawError(err instanceof Error ? err.message : '추첨을 시작하지 못했어요.');
+    }
+  }
+  async function startDraw() {
+    if (busyRef.current) return;
+    if (isExpired()) { expire(); return; }
+    const latest = viewRef.current;
+    if (!latest) { setDrawError('참여자 정보를 불러오고 있어요. 잠시 후 다시 시도해주세요.'); return; }
+    setDrawError('');
+    if (latest.draw) { presentDraw(latest.draw); return; }
+    if (!enoughParticipants(latest)) return;
+    if (!latest.isAdmin) { requireAdmin(); return; }
+    const request = ++drawRequest.current;
+    const generation = authGeneration.current;
+    busyRef.current = true; setBusy(true);
+    try { await createOfficialDraw(request, generation); }
+    finally { if (mounted.current && request === drawRequest.current) { busyRef.current = false; setBusy(false); } }
+  }
+  function closeAdminLogin() {
+    if (busyRef.current) return;
+    drawRequest.current += 1;
+    setAdminLoginOpen(false); setAdminKey(''); setAdminLoginError('');
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-draw-trigger]')?.focus({ preventScroll: true }));
+  }
+  async function loginAndStartDraw(form: FormEvent) {
+    form.preventDefault();
+    if (busyRef.current) return;
+    if (isExpired()) { expire(); return; }
+    const request = ++drawRequest.current;
+    let generation = authGeneration.current;
+    busyRef.current = true; setBusy(true); setAdminLoginError(''); setDrawError('');
+    try {
+      await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ key: adminKey }) });
+      if (!currentDrawRequest(request, generation)) return;
+      generation = ++authGeneration.current;
+      setAdminKey('');
+      await load();
+      if (!currentDrawRequest(request, generation)) return;
+      setAdminLoginOpen(false);
+      await createOfficialDraw(request, generation);
+    } catch (err) {
+      if (!currentDrawRequest(request, generation)) return;
+      if (err instanceof ApiError && err.status === 410) expire();
+      else setAdminLoginError(err instanceof Error ? err.message : '운영자 인증을 확인하지 못했어요.');
+    }
+    finally { if (mounted.current && request === drawRequest.current) { busyRef.current = false; setBusy(false); } }
   }
 
   const fullscreen = useCallback(async () => {
@@ -230,7 +325,7 @@ export default function StagePage() {
     function onKeyDown(key: KeyboardEvent) {
       const target = key.target;
       if (key.ctrlKey || key.metaKey || key.altKey || (target instanceof Element && target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]'))) return;
-      if (drawView) return;
+      if (drawView || adminLoginOpen) return;
       if (key.key.toLowerCase() === 'f') {
         if (!key.repeat) { key.preventDefault(); void fullscreen(); }
         return;
@@ -248,7 +343,7 @@ export default function StagePage() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeLetter, drawView, fullscreen, isExpired, letterIndex, letters, pageIndex, pages.length, presentationLimits, selectLetter]);
+  }, [activeLetter, adminLoginOpen, drawView, fullscreen, isExpired, letterIndex, letters, pageIndex, pages.length, presentationLimits, selectLetter]);
 
   const expired = event?.phase === 'expired';
   const ornaments = tree.items;
@@ -256,7 +351,7 @@ export default function StagePage() {
   return <><StageMusic>{!drawView ? <>
       {tree.totalPages > 1 ? <div className="stage-tree-pager" role="group" aria-label="트리 넘기기"><button type="button" disabled={tree.index === 0} onClick={() => changeTree(tree.index - 1)} aria-label="이전 트리"><ArrowLeft /></button><span aria-live="polite">{tree.index + 1} / {tree.totalPages}</span><button type="button" disabled={tree.index === tree.totalPages - 1} onClick={() => changeTree(tree.index + 1)} aria-label="다음 트리"><ArrowRight /></button></div> : null}
       <button type="button" aria-pressed={snow} onClick={() => setSnow(value => !value)}><Snowflake /><span>{snow ? '눈 끄기' : '눈 켜기'}</span></button>
-      <button data-draw-trigger className="stage-plain-button" aria-busy={busy} disabled={busy || expired || (!event?.draw && (!event?.isAdmin || event?.writingOpen || !event?.readingOpen || (event?.stats.eligible ?? 0) < 3))} onClick={() => void startDraw()}>럭키드로우</button>
+      <button data-draw-trigger className="stage-plain-button" aria-busy={busy} disabled={busy || expired || !event} title={!event ? '참여자 정보를 불러오고 있어요.' : undefined} onClick={() => void startDraw()}>{busy ? '추첨 준비 중…' : !event ? '추첨 정보 불러오는 중…' : '럭키드로우'}</button>
       <button type="button" data-stage-fullscreen onClick={() => void fullscreen()} aria-label="전체화면 전환"><Expand /><span>전체화면</span></button>
     </> : null}</StageMusic>{drawView ? <DrawScreen draw={drawView} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
     <div className="stage-panorama" aria-hidden="true">
@@ -292,7 +387,15 @@ export default function StagePage() {
       </aside>
     </div>
 
-    {error || lettersError ? <p className="error-text stage-error" role="alert">{error || lettersError}</p> : null}
+    {drawError || error || lettersError ? <p className="error-text stage-error" role="alert">{drawError || error || lettersError}</p> : null}
+    {adminLoginOpen && !drawView ? <Modal title="운영자 인증" className="stage-admin-auth" dismissible={!busy} onClose={closeAdminLogin}>
+      <p className="modal-intro">운영자 키를 확인한 뒤 실제 등록 계정으로 추첨을 시작해요.</p>
+      <form className="form-stack" onSubmit={loginAndStartDraw}>
+        <label className="field"><span>운영자 키</span><input name="key" type="password" autoComplete="current-password" autoFocus required value={adminKey} onChange={change => setAdminKey(change.target.value)} disabled={busy} /></label>
+        {adminLoginError ? <p className="error-text" role="alert">{adminLoginError}</p> : null}
+        <button type="submit" className="btn btn-primary full-width" disabled={busy}>{busy ? '확인하고 있어요…' : '인증하고 추첨 시작'}<ArrowRight /></button>
+      </form>
+    </Modal> : null}
     {activeLetter && !drawView ? <Modal title="전체편지" className="stage-letter-modal" onClose={() => selectLetter(null)}>
       <div className="stage-letter"><div className="stage-letter-meta"><OrnamentIcon kind={activeLetter.ornament} /><span>{activeNickname ? `${activeNickname} 닉네임의 편지` : '익명 편지'}</span></div><p ref={bodyRef} className="stage-paged-body" tabIndex={0} role="region" aria-label="편지 본문 · 내용이 길면 이 영역에서 스크롤할 수 있어요">{pages[pageIndex]}</p></div>
       <div className="stage-letter-navigation">

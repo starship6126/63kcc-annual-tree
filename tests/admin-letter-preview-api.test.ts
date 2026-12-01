@@ -63,10 +63,10 @@ describe('explicit single-letter operator moderation preview', () => {
     for (const cookie of [operator(), combined(0), combined(1), combined(2)]) {
       const result = await preview(letter.id, unlocked(cookie));
       expect(result.status).toBe(200);
-      expect(result.data).toEqual({ letter: { id: letter.id, body: letter.body, ornament: 'heart', recipientId: 'private', createdAt: letter.createdAt, hidden } });
+      expect(result.data).toEqual({ letter: { id: letter.id, body: letter.body, ornament: 'heart', recipientId: 'private', createdAt: letter.createdAt, hidden, senderVisibility: 'named' } });
       expectPrivateHeaders(result.response);
       const text = JSON.stringify(result.data);
-      for (const value of ['senderName', 'senderVisibility', 'authorId', 'nickname', 'operatorReadable', 'STORED-FORGED', ...state.participants.flatMap(member => [member.id, member.ticketId, member.realName, member.nickname])]) expect(text).not.toContain(value);
+      for (const value of ['senderName', 'authorId', 'nickname', 'operatorReadable', 'STORED-FORGED', ...state.participants.flatMap(member => [member.id, member.ticketId, member.realName, member.nickname])]) expect(text).not.toContain(value);
     }
     expect(memory.writes).toBe(0); expect(memory.state).toEqual(state);
     const adminList = await request('admin', { cookie: operator() });
@@ -76,8 +76,8 @@ describe('explicit single-letter operator moderation preview', () => {
     const privateList = await request('admin/private/letters', { cookie: unlocked() });
     const entry = privateList.data.letters.find((entry: { id: string }) => entry.id === letter.id);
     expect(entry.body).toBe('');
-    expect(entry).toMatchObject({ senderName: state.participants[0].realName, recipientName: state.participants[1].realName, recipientId: 'private' });
-    for (const field of ['senderVisibility', 'authorId', 'nickname', 'operatorReadable']) expect(entry).not.toHaveProperty(field);
+    expect(entry).toMatchObject({ senderName: state.participants[0].realName, recipientName: state.participants[1].realName, recipientId: 'private', senderVisibility: 'named' });
+    for (const field of ['authorId', 'nickname', 'operatorReadable']) expect(entry).not.toHaveProperty(field);
     expect(JSON.stringify(entry)).not.toContain('STORED-FORGED');
   });
 

@@ -95,11 +95,31 @@ describe('short-lived private management scope', () => {
   it('returns only redacted private summaries after unlock and derives both names without actual account IDs', async () => {
     const state = memory.state!; const letters = seed();
     const result = await request('admin/private/letters', { cookie: unlocked() }); expect(result.status).toBe(200);
-    expect(result.data.letters).toEqual([letters.privateLetter, letters.hidden].map(letter => ({ id: letter.id, body: '', ornament: 'star', recipientId: 'private', createdAt: letter.createdAt, hidden: letter.hidden,
+    expect(result.data.letters).toEqual([letters.privateLetter, letters.hidden].map(letter => ({ id: letter.id, body: '', ornament: 'star', recipientId: 'private', createdAt: letter.createdAt, hidden: letter.hidden, senderVisibility: 'anonymous',
       senderName: state.participants.find(member => member.id === letter.authorId)!.realName, recipientName: state.participants[2].realName })));
     for (const value of [letters.publicLetter.id, letters.privateLetter.body, letters.hidden.body, 'FORGED-STORED', ...state.participants.map(member => member.id)]) expect(result.text).not.toContain(value);
     expect(result.response.headers.get('cache-control')).toBe('private, no-store, max-age=0'); expect(result.response.headers.get('vary')).toBe('Cookie');
     expect(memory.writes).toBe(0);
+  });
+
+  it.each([undefined, 'anonymous', 'named', 'unexpected', null])('reports the explicit private sender choice %j and treats missing or invalid legacy choices as anonymous', async senderVisibility => {
+    const state = memory.state!; const letter = write(state, 0, 1, 'VISIBILITY-PRIVATE-BODY');
+    Object.assign(letter, { senderVisibility, senderName: 'FORGED-NAME' });
+    const expected = senderVisibility === 'named' ? 'named' : 'anonymous';
+    const summary = await request('admin/private/letters', { cookie: unlocked() });
+    expect(summary.status).toBe(200);
+    expect(summary.data.letters).toEqual([{ id: letter.id, body: '', ornament: 'star', recipientId: 'private', hidden: false, createdAt: letter.createdAt,
+      senderVisibility: expected, senderName: state.participants[0].realName, recipientName: state.participants[1].realName }]);
+    const preview = await request(`admin/letters/${letter.id}`, { cookie: unlocked() });
+    expect(preview.data.letter).toMatchObject({ body: 'VISIBILITY-PRIVATE-BODY', senderVisibility: expected });
+    for (const value of [state.participants[0].id, state.participants[1].id, 'authorId', 'FORGED-NAME']) {
+      expect(summary.text).not.toContain(value); expect(preview.text).not.toContain(value);
+    }
+    expect(summary.text).not.toContain('VISIBILITY-PRIVATE-BODY');
+    const ordinary = await request('admin', { cookie: operator() });
+    expect(ordinary.text).not.toContain(letter.id); expect(ordinary.data.letters).toEqual([]);
+    expect((await request('admin/private/letters', { cookie: operator() })).status).toBe(403);
+    expect((await request(`admin/letters/${letter.id}`, { cookie: operator() })).status).toBe(403);
   });
 
   it('gates private body preview and moderation on scope while leaving public management unchanged', async () => {
@@ -109,7 +129,7 @@ describe('short-lived private management scope', () => {
     expect(memory.state).toEqual(before); expect(memory.writes).toBe(0);
     expect((await request(`admin/letters/${letters.publicLetter.id}`, { cookie: operator() })).data.letter.body).toBe('PUBLIC-BODY');
     const privatePreview = await request(`admin/letters/${letters.hidden.id}`, { cookie: unlocked() }); expect(privatePreview.status).toBe(200);
-    expect(privatePreview.data.letter).toEqual({ id: letters.hidden.id, body: letters.hidden.body, ornament: 'star', recipientId: 'private', createdAt: letters.hidden.createdAt, hidden: true });
+    expect(privatePreview.data.letter).toEqual({ id: letters.hidden.id, body: letters.hidden.body, ornament: 'star', recipientId: 'private', createdAt: letters.hidden.createdAt, hidden: true, senderVisibility: 'anonymous' });
     expect((await request(`admin/letters/${letters.privateLetter.id}`, { method: 'PATCH', cookie: unlocked(), input: { hidden: true } })).status).toBe(200);
     expect((await request(`admin/letters/${letters.publicLetter.id}`, { method: 'PATCH', cookie: operator(), input: { hidden: true } })).status).toBe(200);
   });

@@ -113,7 +113,7 @@ describe('private letters stay off the public tree and retain personal mailbox a
       for (const letter of letters.privateLetters) {
         expect(result.data.letters.find((entry: { id: string }) => entry.id === letter.id)).toBeUndefined();
         const entry = privateList.data.letters.find((entry: { id: string }) => entry.id === letter.id);
-        expect(entry).toEqual({ id: letter.id, body: '', ornament: letter.ornament, recipientId: 'private', createdAt: letter.createdAt, hidden: letter.hidden,
+        expect(entry).toEqual({ id: letter.id, body: '', ornament: letter.ornament, recipientId: 'private', createdAt: letter.createdAt, hidden: letter.hidden, senderVisibility: letter.senderVisibility === 'named' ? 'named' : 'anonymous',
           senderName: state.participants.find(member => member.id === letter.authorId)!.realName,
           recipientName: state.participants.find(member => member.id === letter.recipientId)!.realName });
         for (const value of [letter.body, letter.authorId, letter.recipientId!, 'STORED-NAME']) expect(JSON.stringify(entry)).not.toContain(value);

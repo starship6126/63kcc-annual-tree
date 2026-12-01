@@ -93,14 +93,16 @@ describe('manual organizer controls through actual route transactions', () => {
     expect((await request(`letters/${privateLetter.id}`, { cookie: attendee() })).status).toBe(200);
   });
 
-  it('reopens writing independently but blocks a new draw until writing is closed again', async () => {
+  it('starts an operator draw independently from writing and reading while preserving both settings', async () => {
     for (let index = 0; index < 3; index++) write(memory.state!, index);
     await settings({ readingOpen: true });
     expect((await settings({ writingOpen: true })).body.event).toMatchObject({ phase: 'revealed', writingOpen: true, readingOpen: true });
-    expect((await request('admin/draw', { method: 'POST', cookie: operator() })).status).toBe(403);
+    const before = { writingOpen: memory.state!.writingOpen, readingOpen: memory.state!.readingOpen, revealedAt: memory.state!.revealedAt };
+    const drawn = await request('admin/draw', { method: 'POST', cookie: operator() }); expect(drawn.status).toBe(200);
+    expect(memory.state).toMatchObject(before);
     expect((await letter('추가작성가능')).status).toBe(201);
     await settings({ writingOpen: false });
-    const drawn = await request('admin/draw', { method: 'POST', cookie: operator() }); expect(drawn.status).toBe(200);
+    expect((await request('admin/draw', { method: 'POST', cookie: operator() })).body).toEqual(drawn.body);
     await settings({ writingOpen: true, readingOpen: false });
     expect((await request('admin/draw', { method: 'POST', cookie: operator() })).body).toEqual(drawn.body);
   });
@@ -165,8 +167,8 @@ describe('manual organizer controls through actual route transactions', () => {
     for (const id of [created.body.letter.id, legacy.id]) {
       const entry = before.body.letters.find((entry: { id: string }) => entry.id === id);
       expect(entry.body).toBe('');
-      expect(entry).toMatchObject({ senderName: '실명0', recipientName: '실명1', recipientId: 'private' });
-      for (const key of ['operatorReadable', 'senderVisibility', 'authorId']) expect(entry).not.toHaveProperty(key);
+      expect(entry).toMatchObject({ senderName: '실명0', recipientName: '실명1', recipientId: 'private', senderVisibility: id === created.body.letter.id ? 'named' : 'anonymous' });
+      for (const key of ['operatorReadable', 'authorId']) expect(entry).not.toHaveProperty(key);
     }
     expect(before.body.letters.some((entry: { body: string }) => entry.body === '공개전전체본문')).toBe(false);
     expect((await request(`letters/${created.body.letter.id}`, { cookie: attendee(1) })).status).toBe(403);
