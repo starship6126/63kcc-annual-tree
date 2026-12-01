@@ -1,12 +1,14 @@
 .root {
   --music-bottom: max(clamp(8px, 2vmin, 24px), env(safe-area-inset-bottom));
+  --music-safe-left: max(clamp(8px, 2vmin, 24px), env(safe-area-inset-left));
+  --music-safe-right: max(clamp(8px, 2vmin, 24px), env(safe-area-inset-right));
   position: fixed;
   z-index: 30;
   bottom: var(--music-bottom);
-  left: 50%;
+  right: var(--music-safe-right);
+  left: auto;
   width: max-content;
-  max-width: calc(100vw - 16px);
-  transform: translateX(-50%);
+  max-width: calc(100vw - var(--music-safe-left) - var(--music-safe-right));
   color: var(--text, #f4ecde);
   font-family: inherit;
   font-size: 14px;
@@ -36,9 +38,9 @@
 .panel {
   position: absolute;
   bottom: calc(100% + 8px);
-  left: 50%;
-  width: min(304px, calc(100vw - 32px));
-  transform: translateX(-50%);
+  right: 0;
+  left: auto;
+  width: min(304px, calc(100vw - var(--music-safe-left) - var(--music-safe-right)));
   max-height: max(0px, calc(100vh - var(--music-bottom) - 100% - 16px));
   max-height: max(0px, calc(100dvh - var(--music-bottom) - 100% - 16px));
   overflow: auto;
@@ -83,7 +85,7 @@
 .items[hidden] { display: none; }
 .items > button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary, #c0c8cc); font: inherit; font-size: 14px; line-height: 1.5; white-space: nowrap; }
 .items > button:hover:not(:disabled), .menuToggle:hover { color: var(--text, #f4ecde); background: rgba(244,236,222,.08); }
-.menuToggle { flex: 0 0 44px; width: 44px; height: 44px; padding: 8px; border: 0; border-radius: 6px; background: transparent; }
+.menuToggle { align-self: flex-end; flex: 0 0 44px; width: 44px; height: 44px; padding: 8px; border: 0; border-radius: 6px; background: transparent; }
 @media (max-width: 640px) {
   .items { gap: 2px; }
   .items > button { padding: 8px; font-size: 12px; }

@@ -100,6 +100,9 @@ export function saveLetter(state: State, memberId: string, input: Record<string,
     const old = state.letters.find(l => l.id === id && l.authorId === memberId);
     if (!old) throw new AppError(404, '편지를 찾을 수 없어요.');
     if (old.hidden) throw new AppError(403, '운영자가 숨긴 편지는 수정할 수 없어요.');
+    // Public IDs can already be associated with a nickname. A private edit must
+    // not keep that public identifier and expose its anonymous sender later.
+    if (old.recipientId === null && fields.recipientId !== null) old.id = randomUUID();
     Object.assign(old, fields);
     delete old.operatorReadable; delete old.senderName;
     return old;
@@ -194,10 +197,16 @@ export function eventView(state: State, memberId: string | null, isAdmin: boolea
   const currentPhase = phase(state, now);
   const alive = currentPhase !== 'expired';
   const letters = alive ? state.letters.filter(l => !l.hidden) : [];
+  const nicknames = new Map(state.participants.map(p => [p.id, p.nickname]));
   return { phase: currentPhase, writingOpen: isWritingOpen(state), readingOpen: isReadingOpen(state), opensAt: OPENS_AT, closesAt: CLOSES_AT, revealedAt: state.revealedAt,
     expiresAt: null,
     stats: { letters: letters.length, participants: alive ? state.participants.length : 0, eligible: alive ? eligibleTickets(state).length : 0 },
-    ornaments: letters.map(l => ({ id: l.id, ornament: l.ornament })),
+    ornaments: letters.map(l => {
+      // A private ornament shares its ID with the recipient's letter. Labelling it
+      // would reveal the anonymous sender, even without publishing the body.
+      const nickname = l.recipientId === null ? nicknames.get(l.authorId) : undefined;
+      return { id: l.id, ornament: l.ornament, ...(nickname ? { nickname } : {}) };
+    }),
     me: alive ? safeMember(state.participants.find(p => p.id === memberId)) : null, isAdmin, draw: alive ? state.draw : null };
 }
 export function throttle(state: State, key: string, now = Date.now()): boolean {

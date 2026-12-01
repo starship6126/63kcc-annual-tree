@@ -17,7 +17,7 @@ import './stage.css';
 
 const expiredEvent = (value: EventView): EventView => ({ ...value, phase: 'expired', writingOpen: false, readingOpen: false, me: null, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } });
 
-type StageOrnamentStyle = CSSProperties & { '--stage-ornament-scale': number };
+type StageOrnamentStyle = CSSProperties & { '--stage-ornament-scale': number; '--stage-label-space': string };
 function stageOrnamentPosition(index: number, total: number, id: string): StageOrnamentStyle {
   const base = ornamentPosition(index, total);
   let hash = 2166136261;
@@ -25,8 +25,15 @@ function stageOrnamentPosition(index: number, total: number, id: string): StageO
   const horizontal = ((hash >>> 0) & 1023) / 1023 - .5;
   const vertical = ((hash >>> 10) & 1023) / 1023 - .5;
   const variation = ((hash >>> 20) & 1023) / 1023;
+  const row = Math.floor((Math.sqrt(8 * index + 1) - 1) / 2);
+  const first = row * (row + 1) / 2;
+  const occupied = Math.min(row + 1, total - first);
+  const neighbor = occupied > 1 ? ornamentPosition(index === first ? index + 1 : index - 1, total) : null;
+  // Reserve both neighbors' possible horizontal jitter, plus a six-pixel text gap.
+  const safeGap = neighbor ? Math.max(0, Math.abs(parseFloat(base.left) - parseFloat(neighbor.left)) - 1.4) : null;
+  const labelSpace = safeGap === null ? '102px' : `calc(var(--stage-art-height) * ${safeGap / 150})`;
   // Small stable offsets loosen the rows without moving ornaments beyond the branches.
-  return { ...base, left: `${parseFloat(base.left) + horizontal * 1.4}%`, top: `${parseFloat(base.top) + vertical}%`, '--stage-ornament-scale': .85 + variation * .15 };
+  return { ...base, left: `${parseFloat(base.left) + horizontal * 1.4}%`, top: `${parseFloat(base.top) + vertical}%`, '--stage-ornament-scale': .85 + variation * .15, '--stage-label-space': labelSpace };
 }
 
 export default function StagePage() {
@@ -161,7 +168,9 @@ export default function StagePage() {
     try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
     catch { setError('브라우저의 전체화면 기능을 사용해주세요.'); }
   }, []);
+  const ornamentNicknames = useMemo(() => new Map((event?.ornaments ?? []).flatMap(ornament => ornament.nickname ? [[ornament.id, ornament.nickname] as const] : [])), [event?.ornaments]);
   const activeLetter = selectedLetterId ? letters.find(letter => letter.id === selectedLetterId) : null;
+  const activeNickname = activeLetter ? ornamentNicknames.get(activeLetter.id) : undefined;
   const letterIndex = activeLetter ? letters.findIndex(letter => letter.id === activeLetter.id) : -1;
   const pages = useMemo(() => paginateLetter(activeLetter?.body ?? '', presentationLimits.maxCharacters, presentationLimits.maxNewlines), [activeLetter?.body, presentationLimits]);
   const pageIndex = Math.max(0, Math.min(letterPage, pages.length - 1));
@@ -170,7 +179,7 @@ export default function StagePage() {
     const scene = sceneRef.current;
     if (!scene) return;
     const measure = () => {
-      const height = Math.max(1, scene.clientHeight);
+      const height = Math.max(1, scene.clientHeight, scene.clientWidth * 9 / 16);
       const width = height * 2 / 3;
       setTreeFrameSize(previous => previous && Math.abs(previous.width - width) < .5 && Math.abs(previous.height - height) < .5 ? previous : { width, height });
     };
@@ -237,14 +246,16 @@ export default function StagePage() {
       <button type="button" data-stage-fullscreen onClick={() => void fullscreen()} aria-label="전체화면 전환"><Expand /><span>전체화면</span></button>
     </> : null}</StageMusic>{drawView ? <DrawScreen draw={drawView} demo={drawView.drawnAt === 'demo'} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
     <div className="stage-panorama" aria-hidden="true">
-      <img className="stage-panorama-ambience" src="/winter-tree-stage-photo.webp" alt="" width="1920" height="1080" />
       <img className="stage-panorama-image" src="/winter-tree-stage-photo.webp" alt="" width="1920" height="1080" />
     </div>
     <StageAtmosphere />
       <section ref={sceneRef} className="stage-scene" aria-label="함께 채워가는 편지 트리">
         <div className="stage-tree-frame" style={treeFrameSize ?? undefined}>
           <div className="stage-ornaments" aria-label="트리의 전체편지 장식">
-            {ornaments.map((letter, index) => <button key={letter.id} className="tree-ornament stage-ornament" style={stageOrnamentPosition(index, ornaments.length, letter.id)} disabled={!event?.readingOpen} onClick={() => selectLetter(letter.id)} aria-label={event?.readingOpen ? `${index + 1}번째 전체편지 읽기` : '공개를 기다리는 편지 장식'}><StageOrnament kind={letter.ornament} /></button>)}
+            {ornaments.map((letter, index) => {
+              const nickname = ornamentNicknames.get(letter.id);
+              return <button key={letter.id} className="tree-ornament stage-ornament" style={stageOrnamentPosition(index, ornaments.length, letter.id)} disabled={!event?.readingOpen} onClick={() => selectLetter(letter.id)} title={nickname} aria-label={event?.readingOpen ? nickname ? `${nickname} 닉네임의 전체편지 읽기` : `${index + 1}번째 전체편지 읽기` : nickname ? `${nickname} 닉네임의 공개를 기다리는 편지 장식` : '공개를 기다리는 편지 장식'}><StageOrnament kind={letter.ornament} />{nickname ? <span className="stage-ornament-label">{nickname}</span> : null}</button>;
+            })}
           </div>
         </div>
       </section>
@@ -269,7 +280,7 @@ export default function StagePage() {
 
     {error || lettersError ? <p className="error-text stage-error" role="alert">{error || lettersError}</p> : null}
     {activeLetter && !drawView ? <Modal title="우리에게 도착한 마음" className="stage-letter-modal" onClose={() => selectLetter(null)}>
-      <div className="stage-letter"><div className="stage-letter-meta"><OrnamentIcon kind={activeLetter.ornament} /><span>익명의 마음으로부터</span></div><p ref={bodyRef} className="stage-paged-body" tabIndex={0} role="region" aria-label="편지 본문 · 내용이 길면 이 영역에서 스크롤할 수 있어요">{pages[pageIndex]}</p></div>
+      <div className="stage-letter"><div className="stage-letter-meta"><OrnamentIcon kind={activeLetter.ornament} /><span>{activeNickname ? `${activeNickname} 닉네임의 마음` : '익명의 마음으로부터'}</span></div><p ref={bodyRef} className="stage-paged-body" tabIndex={0} role="region" aria-label="편지 본문 · 내용이 길면 이 영역에서 스크롤할 수 있어요">{pages[pageIndex]}</p></div>
       <div className="stage-letter-navigation">
         {pages.length > 1 ? <div className="stage-page-navigation" aria-label="편지 페이지 이동"><button className="btn btn-subtle" disabled={pageIndex === 0} onClick={() => setLetterPage(page => Math.max(0, page - 1))}><ArrowLeft />이전 쪽</button><span aria-live="polite">{pageIndex + 1} / {pages.length}쪽</span><button className="btn btn-subtle" disabled={pageIndex === pages.length - 1} onClick={() => setLetterPage(page => Math.min(pages.length - 1, page + 1))}>다음 쪽<ArrowRight /></button></div> : <p className="stage-page-single">1 / 1쪽</p>}
         <div className="stage-document-navigation" aria-label="다른 편지 선택"><button className="btn btn-subtle" disabled={letterIndex <= 0} onClick={() => selectLetter(letters[letterIndex - 1]?.id ?? null)}><ArrowLeft />이전 편지</button><span>{letterIndex + 1} / {letters.length}장</span><button className="btn btn-subtle" disabled={letterIndex >= letters.length - 1} onClick={() => selectLetter(letters[letterIndex + 1]?.id ?? null)}>다음 편지<ArrowRight /></button></div>
