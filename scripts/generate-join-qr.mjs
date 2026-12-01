@@ -7,7 +7,8 @@ const svg = await QRCode.toString(url, {
   errorCorrectionLevel: 'Q',
   margin: 4,
   width: 512,
-  color: { dark: '#07162aff', light: '#ffffffff' },
+  // Inverted QR for the dark stage: SVG keeps its four-module transparent quiet zone.
+  color: { dark: '#f4ecdeff', light: '#00000000' },
 });
 const accessible = svg.replace('>', ' role="img" aria-labelledby="qr-title qr-description"><title id="qr-title">편지 쓰기 사이트 QR 코드</title><desc id="qr-description">' + url + '</desc>');
 await writeFile(new URL('../public/join-qr.svg', import.meta.url), accessible);

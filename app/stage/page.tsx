@@ -231,7 +231,11 @@ export default function StagePage() {
 
   const expired = event?.phase === 'expired';
   const ornaments = event?.readingOpen ? letters : event?.ornaments ?? [];
-  return <><StageMusic />{drawView ? <DrawScreen draw={drawView} demo={drawView.drawnAt === 'demo'} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
+  return <><StageMusic>{!drawView ? <>
+      <button data-draw-trigger className="stage-plain-button" disabled={expired} onClick={() => { if (!isExpired()) { setSelectedLetterId(null); setLetterPage(0); setDrawView(demoDraw); } }}>화면체험</button>
+      <button data-draw-trigger className="stage-plain-button" aria-busy={busy} disabled={busy || expired || (!event?.draw && (!event?.isAdmin || event?.writingOpen || !event?.readingOpen || (event?.stats.eligible ?? 0) < 3))} onClick={() => void startDraw()}>럭키드로우</button>
+      <button type="button" data-stage-fullscreen onClick={() => void fullscreen()} aria-label="전체화면 전환"><Expand /><span>전체화면</span></button>
+    </> : null}</StageMusic>{drawView ? <DrawScreen draw={drawView} demo={drawView.drawnAt === 'demo'} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
     <div className="stage-panorama" aria-hidden="true">
       <img className="stage-panorama-ambience" src="/winter-tree-stage-photo.webp" alt="" width="1920" height="1080" />
       <img className="stage-panorama-image" src="/winter-tree-stage-photo.webp" alt="" width="1920" height="1080" />
@@ -246,7 +250,6 @@ export default function StagePage() {
       </section>
     <div className="stage-floating-tools">
       <Link href="/" className="stage-floating-icon" aria-label="편지 트리로 돌아가기"><ArrowLeft /></Link>
-      <button className="stage-floating-icon" onClick={() => void fullscreen()} aria-label="전체화면 전환"><Expand /></button>
     </div>
     <div className="stage-workarea">
       <aside className="stage-join-panel stage-info-panel" aria-label="KCC 본부 행사 안내">
@@ -263,10 +266,7 @@ export default function StagePage() {
         <p className="stage-code-note">운영진에게 받은 개인 참여코드로 입장해주세요.</p></div></div>
       </aside>
     </div>
-    <div className="stage-floating-actions">
-      <button data-draw-trigger className="stage-plain-button" disabled={expired} onClick={() => { if (!isExpired()) { setSelectedLetterId(null); setLetterPage(0); setDrawView(demoDraw); } }}>화면체험</button>
-      <button data-draw-trigger className="stage-plain-button" aria-busy={busy} disabled={busy || expired || (!event?.draw && (!event?.isAdmin || event?.writingOpen || !event?.readingOpen || (event?.stats.eligible ?? 0) < 3))} onClick={() => void startDraw()}>럭키드로우</button>
-    </div>
+
     {error || lettersError ? <p className="error-text stage-error" role="alert">{error || lettersError}</p> : null}
     {activeLetter && !drawView ? <Modal title="우리에게 도착한 마음" className="stage-letter-modal" onClose={() => selectLetter(null)}>
       <div className="stage-letter"><div className="stage-letter-meta"><OrnamentIcon kind={activeLetter.ornament} /><span>익명의 마음으로부터</span></div><p ref={bodyRef} className="stage-paged-body" tabIndex={0} role="region" aria-label="편지 본문 · 내용이 길면 이 영역에서 스크롤할 수 있어요">{pages[pageIndex]}</p></div>

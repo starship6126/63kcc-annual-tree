@@ -1,18 +1,20 @@
 'use client';
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Music2, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, Menu, Music2, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
 import styles from './StageMusic.module.css';
 
 const PREFERENCES_KEY = 'kcc-stage-music-v1';
 type AudioGraph = { context: AudioContext; source: MediaElementAudioSourceNode; gain: GainNode };
 
-export default function StageMusic() {
+export default function StageMusic({ children }: { children?: ReactNode }) {
+  const menuId = useId();
   const panelId = useId();
   const titleId = useId();
   const volumeId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuToggleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const graphRef = useRef<AudioGraph | null>(null);
@@ -21,6 +23,7 @@ export default function StageMusic() {
   const hasRequestedPlayback = useRef(false);
   const hasPlayed = useRef(false);
   const [open, setOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [pending, setPending] = useState(false);
   const [volume, setVolume] = useState(25);
@@ -68,26 +71,34 @@ export default function StageMusic() {
     triggerRef.current?.focus({ preventScroll: true });
   }, []);
 
+  const hideMenu = useCallback(() => {
+    setOpen(false); setMenuOpen(false);
+    menuToggleRef.current?.focus({ preventScroll: true });
+  }, []);
   useEffect(() => {
-    if (!open) return;
-    panelRef.current?.querySelector<HTMLButtonElement>('[data-music-play]')?.focus({ preventScroll: true });
+    if (open) panelRef.current?.querySelector<HTMLButtonElement>('[data-music-play]')?.focus({ preventScroll: true });
+  }, [open]);
+  useEffect(() => {
+    if (!menuOpen) return;
     const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) close();
+      if (open && event.target instanceof Node && !rootRef.current?.contains(event.target)) close();
     };
     const keydown = (event: KeyboardEvent) => {
-      // A native letter dialog owns Escape while the music panel is inert behind it.
+      // A native letter dialog owns Escape while the dock is inert behind it.
       if (document.querySelector('dialog[open]')) return;
-      if (event.key === 'Escape') {
-        event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation(); close();
-      } else if (event.target instanceof Node && rootRef.current?.contains(event.target) && ['f', 'F', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
-        // Volume keys keep their native behavior without moving the TV presentation.
+      const withinDock = event.target instanceof Node && rootRef.current?.contains(event.target);
+      if (event.key === 'Escape' && (open || withinDock)) {
+        event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation();
+        if (open) close(); else hideMenu();
+      } else if (withinDock && ['f', 'F', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        // Controls keep their native behavior without moving the presentation.
         event.stopPropagation();
       }
     };
     document.addEventListener('pointerdown', outside);
     window.addEventListener('keydown', keydown, true);
     return () => { document.removeEventListener('pointerdown', outside); window.removeEventListener('keydown', keydown, true); };
-  }, [open, close]);
+  }, [open, menuOpen, close, hideMenu]);
 
   function audioGraph(audio: HTMLAudioElement): AudioGraph | null {
     if (graphRef.current) return graphRef.current;
@@ -144,7 +155,7 @@ export default function StageMusic() {
   }
 
   const quiet = muted || volume === 0;
-  return <div ref={rootRef} className={styles.root} data-stage-music-open={open ? 'true' : 'false'}>
+  return <div ref={rootRef} className={styles.root} data-stage-dock-open={menuOpen ? 'true' : 'false'} data-stage-music-open={open ? 'true' : 'false'}>
     <audio ref={audioRef} src="/winter-night.mp3" loop preload="none" aria-hidden="true"
       onPlaying={() => { if (mounted.current) { hasPlayed.current = true; setPlaying(!audioRef.current?.paused); } }}
       onPause={() => { if (mounted.current) setPlaying(false); }}
@@ -163,11 +174,21 @@ export default function StageMusic() {
       <input id={volumeId} className={styles.range} type="range" min="0" max="100" step="1" value={volume} disabled={Boolean(error)} onChange={event => setVolume(Number(event.target.value))} aria-valuetext={`${volume}%`} />
       <p className={styles.status} role="status">{error || (pending ? '음악을 준비하고 있어요.' : quiet ? '음소거 상태예요.' : playing ? '겨울밤의 음악이 흐르고 있어요.' : '재생 버튼을 누르면 음악이 시작돼요.')}</p>
     </div> : null}
+    <div className={styles.dock} role="group" aria-label="화면 메뉴">
+      <div id={menuId} className={styles.items} hidden={!menuOpen} inert={!menuOpen} onClick={event => {
+        if (event.target instanceof Element && event.target.closest('button') !== triggerRef.current) setOpen(false);
+      }}>
     <button ref={triggerRef} type="button" className={styles.trigger} aria-controls={panelId} aria-expanded={open} aria-haspopup="dialog" aria-label={!hasPlayed.current && !playing && !pending ? '음악 켜기' : '배경음악 설정'} onClick={() => {
       setOpen(value => !value);
       if (!hasPlayed.current && !playing && !pending) void play();
     }}>
       {playing && quiet ? <VolumeX aria-hidden="true" /> : <Music2 aria-hidden="true" />}<span>{!hasPlayed.current && !playing && !pending ? '음악 켜기' : '배경음악'}</span>
     </button>
+        {children}
+      </div>
+      <button ref={menuToggleRef} type="button" className={styles.menuToggle} aria-label={menuOpen ? '화면 메뉴 숨기기' : '화면 메뉴 보이기'} aria-controls={menuId} aria-expanded={menuOpen} onClick={() => {
+        if (menuOpen) hideMenu(); else setMenuOpen(true);
+      }}>{menuOpen ? <ChevronDown aria-hidden="true" /> : <Menu aria-hidden="true" />}</button>
+    </div>
   </div>;
 }

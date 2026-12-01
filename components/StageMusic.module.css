@@ -3,7 +3,10 @@
   position: fixed;
   z-index: 30;
   bottom: var(--music-bottom);
-  left: max(clamp(8px, 2vmin, 24px), env(safe-area-inset-left));
+  left: 50%;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  transform: translateX(-50%);
   color: var(--text, #f4ecde);
   font-family: inherit;
   font-size: 14px;
@@ -15,7 +18,7 @@
   outline: 2px solid var(--gold, #e2c794);
   outline-offset: 3px;
 }
-.trigger, .iconButton, .playButton {
+.trigger, .iconButton, .playButton, .menuToggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -33,10 +36,11 @@
 .panel {
   position: absolute;
   bottom: calc(100% + 8px);
-  left: 0;
+  left: 50%;
   width: min(304px, calc(100vw - 32px));
-  max-height: max(0px, calc(100vh - var(--music-bottom) - 64px));
-  max-height: max(0px, calc(100dvh - var(--music-bottom) - 64px));
+  transform: translateX(-50%);
+  max-height: max(0px, calc(100vh - var(--music-bottom) - 100% - 16px));
+  max-height: max(0px, calc(100dvh - var(--music-bottom) - 100% - 16px));
   overflow: auto;
   overscroll-behavior: contain;
   padding: 16px;
@@ -62,3 +66,26 @@
   .trigger span { display: none; }
 }
 
+
+/* The persistent audio element lives beside this one compact, collapsible dock. */
+.dock {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--line-strong, rgba(244,236,222,.24));
+  border-radius: 12px;
+  background: rgba(8,21,36,.92);
+  box-shadow: 0 4px 20px rgba(0,0,0,.18);
+}
+.items { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; gap: 4px; }
+.items[hidden] { display: none; }
+.items > button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary, #c0c8cc); font: inherit; font-size: 14px; line-height: 1.5; white-space: nowrap; }
+.items > button:hover:not(:disabled), .menuToggle:hover { color: var(--text, #f4ecde); background: rgba(244,236,222,.08); }
+.menuToggle { flex: 0 0 44px; width: 44px; height: 44px; padding: 8px; border: 0; border-radius: 6px; background: transparent; }
+@media (max-width: 640px) {
+  .items { gap: 2px; }
+  .items > button { padding: 8px; font-size: 12px; }
+  .items > button[data-stage-fullscreen] span { display: none; }
+}
