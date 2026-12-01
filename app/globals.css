@@ -792,3 +792,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .draw-screen-control span { display: none; }
   .draw-screen-header h1 { font-size: 18px; }
 }
+
+/* Private operations remain available through a quiet, keyboard-accessible lock. */
+.admin-private-lock { position: relative; left: -8px; margin-top: 8px; display: grid; place-items: center; width: 44px; height: 44px; padding: 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); opacity: .35; }
+.admin-private-lock:hover, .admin-private-lock:focus-visible { opacity: 1; background: var(--surface); }
+.admin-private-modal .admin-private-route { margin: 16px 0; }
+.admin-private-modal .moderation-list > .letter-item:first-child { padding-top: 0; }

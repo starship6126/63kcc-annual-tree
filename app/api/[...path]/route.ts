@@ -2,14 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { readState, transact } from '@/lib/store';
 import { attemptAdmission } from '@/lib/admission';
 import { deleteUnusedParticipationCodes, issueParticipationCodes, participationCodeInventory } from '@/lib/participation-codes';
+import { participationCodeCsv } from '@/lib/participation-code-csv';
 import { AppError, assertAlive, drawWinners, eraseEvent, eventView, finishDraw, getLetter, isDrawDue, isReadingOpen, listLetters, memberFor, removeLetter, removeParticipant, reveal, safeDraw, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle, type State } from '@/lib/domain';
-import { digest, equal, isParticipationCode, normalizeCode, readSession, signSession } from '@/lib/security';
+import { digest, equal, isParticipationCode, normalizeCode, PRIVATE_ADMIN_SESSION_MS, readSession, signSession } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 const MEMBER_COOKIE = 'kcc_member';
 const ADMIN_COOKIE = 'kcc_admin';
+const PRIVATE_ADMIN_COOKIE = 'kcc_private_admin';
 type Context = { params: Promise<{ path: string[] }> };
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store, max-age=0', 'Vary': 'Cookie' } });
@@ -19,9 +21,13 @@ function identities(req: NextRequest) {
     isAdmin: readSession(req.cookies.get(ADMIN_COOKIE)?.value, 'admin') === 'operator' };
 }
 function admin(req: NextRequest) { if (!identities(req).isAdmin) throw new AppError(401, '운영자 로그인이 필요해요.'); }
+function privateAdmin(req: NextRequest) {
+  admin(req);
+  if (readSession(req.cookies.get(PRIVATE_ADMIN_COOKIE)?.value, 'private-admin') !== 'operator') throw new AppError(403, '비밀편지 관리 잠금을 먼저 해제해주세요.');
+}
 function member(req: NextRequest, state: State) { return memberFor(state, identities(req).memberId); }
-function setCookie(response: NextResponse, key: string, value: string, seconds: number) {
-  response.cookies.set(key, value, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', maxAge: seconds });
+function setCookie(response: NextResponse, key: string, value: string, seconds: number, path = '/') {
+  response.cookies.set(key, value, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path, maxAge: seconds });
   return response;
 }
 async function body(req: NextRequest): Promise<Record<string, unknown>> {
@@ -38,8 +44,8 @@ function limitKey(req: NextRequest, namespace: string) {
   const ip = (req.headers.get('x-vercel-forwarded-for') || req.headers.get('x-forwarded-for') || 'local').split(',')[0].trim();
   return digest(`${namespace}:${ip}`);
 }
-async function limit(req: NextRequest, namespace: string) {
-  const allowed = await transact(state => throttle(state, limitKey(req, namespace)));
+async function limit(req: NextRequest, namespace: string, requireAlive = false) {
+  const allowed = await transact(state => { if (requireAlive) assertAlive(state); return throttle(state, limitKey(req, namespace)); });
   if (!allowed) throw new AppError(429, '잠시 후 다시 시도해주세요.');
 }
 async function handleGet(req: NextRequest, path: string[]) {
@@ -50,7 +56,8 @@ async function handleGet(req: NextRequest, path: string[]) {
     return json({ ok: true, automaticCleanup: false });
   }
   const isAdminPreview = path.length === 3 && path[0] === 'admin' && path[1] === 'letters';
-  if (joined === 'admin' || isAdminPreview) admin(req);
+  if (path[0] === 'admin') admin(req);
+  if (joined === 'admin/private/letters') privateAdmin(req);
   let state = await readState();
   if ((joined === 'event' || joined === 'admin') && isDrawDue(state)) {
     state = await transact(latest => {
@@ -61,6 +68,10 @@ async function handleGet(req: NextRequest, path: string[]) {
   }
   const identity = identities(req);
   if (joined === 'event') return json(eventView(state, identity.memberId, identity.isAdmin));
+  if (joined === 'admin/codes/export.csv') return new NextResponse(participationCodeCsv(participationCodeInventory(state)), {
+    headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="kcc-participation-codes.csv"',
+      'Cache-Control': 'private, no-store, max-age=0', 'Vary': 'Cookie' },
+  });
   if (joined === 'admin') {
     const alive = !state.expired;
     const visible = isReadingOpen(state);
@@ -68,16 +79,20 @@ async function handleGet(req: NextRequest, path: string[]) {
     const claimed = alive ? state.codes.filter(code => code.claimedBy !== null).length : 0;
     return json({ event: eventView(state, identity.memberId, true), codeStats: { total, claimed, available: total - claimed },
       participationCodes: participationCodeInventory(state),
-      letters: alive ? state.letters.map(l => ({ id: l.id, body: l.recipientId === null && visible ? l.body : '', ornament: l.ornament,
-        recipientId: l.recipientId ? 'private' : null, createdAt: l.createdAt, hidden: l.hidden,
-        ...(l.recipientId !== null ? { senderName: state.participants.find(p => p.id === l.authorId)?.realName,
-          recipientName: state.participants.find(p => p.id === l.recipientId)?.realName } : {}) })) : [],
+      letters: alive ? state.letters.filter(l => l.recipientId === null).map(l => ({ id: l.id, body: visible ? l.body : '', ornament: l.ornament,
+        recipientId: null, createdAt: l.createdAt, hidden: l.hidden })) : [],
       participants: alive ? state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName })) : [] });
   }
   assertAlive(state);
+  if (joined === 'admin/private/letters') return json({ letters: state.letters.filter(l => l.recipientId !== null).map(l => ({
+    id: l.id, body: '', ornament: l.ornament, recipientId: 'private', createdAt: l.createdAt, hidden: l.hidden,
+    senderName: state.participants.find(p => p.id === l.authorId)?.realName,
+    recipientName: state.participants.find(p => p.id === l.recipientId)?.realName,
+  })) });
   if (isAdminPreview) {
     const letter = state.letters.find(letter => letter.id === path[2]);
     if (!letter) throw new AppError(404, '편지를 찾을 수 없어요.');
+    if (letter.recipientId !== null) privateAdmin(req);
     return json({ letter: { id: letter.id, body: letter.body, ornament: letter.ornament,
       recipientId: letter.recipientId === null ? null : 'private', createdAt: letter.createdAt, hidden: letter.hidden } });
   }
@@ -98,7 +113,10 @@ async function handleGet(req: NextRequest, path: string[]) {
 async function handleWrite(req: NextRequest, path: string[]) {
   enforceOrigin(req);
   const joined = path.join('/');
-  if (req.method === 'DELETE' && (joined === 'auth' || joined === 'admin/login')) return setCookie(json({ ok: true }), joined === 'auth' ? MEMBER_COOKIE : ADMIN_COOKIE, '', 0);
+  if (req.method === 'DELETE' && (joined === 'auth' || joined === 'admin/login')) {
+    const response = setCookie(json({ ok: true }), joined === 'auth' ? MEMBER_COOKIE : ADMIN_COOKIE, '', 0);
+    return joined === 'admin/login' ? setCookie(response, PRIVATE_ADMIN_COOKIE, '', 0, '/api/admin') : response;
+  }
   const input = await body(req);
   if (req.method === 'POST' && joined === 'auth') {
     const code = normalizeCode(input.code);
@@ -114,10 +132,18 @@ async function handleWrite(req: NextRequest, path: string[]) {
     await limit(req, 'operator');
     const key = process.env.ADMIN_KEY;
     if (!key || typeof input.key !== 'string' || !equal(input.key, key)) throw new AppError(401, '운영자 키를 확인해주세요.');
-    return setCookie(json({ ok: true }), ADMIN_COOKIE, signSession('operator', 'admin'), 24 * 3600);
+    return setCookie(setCookie(json({ ok: true }), ADMIN_COOKIE, signSession('operator', 'admin'), 24 * 3600), PRIVATE_ADMIN_COOKIE, '', 0, '/api/admin');
   }
   if (path[0] === 'admin') {
     admin(req);
+    if (joined === 'admin/private/unlock' && req.method === 'POST') {
+      await limit(req, 'private', true);
+      if (typeof input.pin !== 'string' || !equal(input.pin, '1040')) throw new AppError(403, '비밀편지 관리 비밀번호를 확인해주세요.');
+      const now = Date.now();
+      return setCookie(json({ unlocked: true, expiresAt: new Date(now + PRIVATE_ADMIN_SESSION_MS).toISOString() }),
+        PRIVATE_ADMIN_COOKIE, signSession('operator', 'private-admin', now), PRIVATE_ADMIN_SESSION_MS / 1000, '/api/admin');
+    }
+    if (joined === 'admin/private/unlock' && req.method === 'DELETE') return setCookie(json({ unlocked: false }), PRIVATE_ADMIN_COOKIE, '', 0, '/api/admin');
     if (req.method === 'DELETE' && path.length === 3 && path[1] === 'participants') {
       if (input.confirm !== path[2]) throw new AppError(400, '삭제할 참여자를 다시 확인해주세요.');
       return json(await transact(state => removeParticipant(state, path[2])));
@@ -142,7 +168,7 @@ async function handleWrite(req: NextRequest, path: string[]) {
     if (req.method === 'DELETE' && joined === 'admin/data') {
       if (input.confirm !== '전체 자료 삭제') throw new AppError(400, '확인란에 ‘전체 자료 삭제’를 입력해주세요.');
       await transact(state => eraseEvent(state));
-      return json({ ok: true });
+      return setCookie(json({ ok: true }), PRIVATE_ADMIN_COOKIE, '', 0, '/api/admin');
     }
     if (req.method === 'POST' && joined === 'admin/reveal') {
       const result = await transact(state => reveal(state));
@@ -156,6 +182,7 @@ async function handleWrite(req: NextRequest, path: string[]) {
         assertAlive(state);
         const letter = state.letters.find(l => l.id === path[2]);
         if (!letter) throw new AppError(404, '편지를 찾을 수 없어요.');
+        if (letter.recipientId !== null) privateAdmin(req);
         letter.hidden = input.hidden as boolean;
       });
       return json({ ok: true });

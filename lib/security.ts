@@ -2,6 +2,8 @@ import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, ra
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_AAD = Buffer.from('kcc-participation-code:v1', 'utf8');
+export const PRIVATE_ADMIN_SESSION_MS = 15 * 60 * 1000;
+type SessionRole = 'member' | 'admin' | 'private-admin';
 
 export function secret(): string {
   const value = process.env.SESSION_SECRET;
@@ -57,11 +59,12 @@ export function decryptCode(value: string): string {
 }
 
 export function equal(a: string, b: string): boolean { return timingSafeEqual(Buffer.from(digest(a)), Buffer.from(digest(b))); }
-export function signSession(id: string, role: 'member' | 'admin', now = Date.now()): string {
-  const payload = Buffer.from(JSON.stringify({ id, role, exp: now + (role === 'admin' ? 24 : 24 * 30) * 60 * 60 * 1000 })).toString('base64url');
+export function signSession(id: string, role: SessionRole, now = Date.now()): string {
+  const duration = role === 'private-admin' ? PRIVATE_ADMIN_SESSION_MS : (role === 'admin' ? 24 : 24 * 30) * 60 * 60 * 1000;
+  const payload = Buffer.from(JSON.stringify({ id, role, exp: now + duration })).toString('base64url');
   return `${payload}.${digest(payload)}`;
 }
-export function readSession(value: string | undefined, role: 'member' | 'admin', now = Date.now()): string | null {
+export function readSession(value: string | undefined, role: SessionRole, now = Date.now()): string | null {
   if (!value) return null;
   const parts = value.split('.');
   const [payload, signature] = parts;

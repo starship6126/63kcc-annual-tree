@@ -23,6 +23,6 @@ export interface EventView {
   writingOpen: boolean; readingOpen: boolean; inboxCount: number;
   phase: Phase; opensAt: string; closesAt: string; revealedAt: string | null; expiresAt: string | null;
   stats: { letters: number; participants: number; eligible: number };
-  ornaments: { id: string; ornament: Ornament; nickname?: string }[];
+  ornaments: { id: string; ornament: Ornament; nickname?: string; slot: number }[];
   me: Participant | null; isAdmin: boolean; draw: Draw | null;
 }

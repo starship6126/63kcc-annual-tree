@@ -23,6 +23,7 @@ import { GET } from '../app/api/[...path]/route';
 
 const HOST = 'https://kcc.example';
 const operator = () => `kcc_admin=${signSession('operator', 'admin')}`;
+const unlocked = () => `${operator()}; kcc_private_admin=${signSession('operator', 'private-admin')}`;
 const attendee = (index = 0) => `kcc_member=${signSession(memory.state!.participants[index].id, 'member')}`;
 async function request(path: string, options: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; cookie?: string; input?: unknown; origin?: string | null; authorization?: string } = {}) {
   const method = options.method || 'GET';
@@ -153,7 +154,13 @@ describe('manual organizer controls through actual route transactions', () => {
     const created = await letter('수신자전용개인본문', { recipientId, senderVisibility: 'named' }); expect(created.status).toBe(201);
     const legacy = write(memory.state!, 0, 1, '기존보호개인본문'); Object.assign(legacy, { operatorReadable: true });
     await letter('공개전전체본문');
-    const before = await request('admin', { cookie: operator() });
+    const ordinary = await request('admin', { cookie: operator() });
+    expect(ordinary.body.letters).toHaveLength(1);
+    for (const id of [created.body.letter.id, legacy.id]) expect(JSON.stringify(ordinary.body)).not.toContain(id);
+    expect((await request('admin/private/letters', { cookie: operator() })).status).toBe(403);
+    const before = await request('admin/private/letters', { cookie: unlocked() });
+    expect(before.body.letters).toHaveLength(2);
+    expect(before.body.letters.every((entry: { recipientId: string }) => entry.recipientId === 'private')).toBe(true);
     for (const id of [created.body.letter.id, legacy.id]) {
       const entry = before.body.letters.find((entry: { id: string }) => entry.id === id);
       expect(entry.body).toBe('');
@@ -164,7 +171,7 @@ describe('manual organizer controls through actual route transactions', () => {
     expect((await request(`letters/${created.body.letter.id}`, { cookie: attendee(1) })).status).toBe(403);
     expect((await request('letters?mode=public', { cookie: operator() })).body.letters).toEqual([]);
     await settings({ readingOpen: true });
-    const after = await request('admin', { cookie: operator() });
+    const after = await request('admin/private/letters', { cookie: unlocked() });
     for (const id of [created.body.letter.id, legacy.id]) expect(after.body.letters.find((entry: { id: string }) => entry.id === id).body).toBe('');
     expect((await request(`letters/${created.body.letter.id}`, { cookie: attendee(1) })).body.letter).toMatchObject({ body: '수신자전용개인본문', senderVisibility: 'named', senderName: '실명0' });
   });

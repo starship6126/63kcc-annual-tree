@@ -22,6 +22,7 @@ const HOST = 'https://kcc.example';
 const operator = () => `kcc_admin=${signSession('operator', 'admin')}`;
 const attendee = (index = 0) => `kcc_member=${signSession(memory.state!.participants[index].id, 'member')}`;
 const combined = (index: number) => `${operator()}; ${attendee(index)}`;
+const privateOperator = () => `${operator()}; kcc_private_admin=${signSession('operator', 'private-admin')}`;
 async function request(path: string, options: { method?: 'GET' | 'PATCH'; cookie?: string; input?: unknown } = {}) {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = {};
@@ -55,8 +56,8 @@ describe('private letters stay off the public tree and retain personal mailbox a
     const state = memory.state!; const letters = seed(); if (readingOpen) reveal(state, OPEN);
     for (const memberId of [null, ...state.participants.map(member => member.id), 'deleted-member']) for (const isAdmin of [false, true]) {
       const view = eventView(state, memberId, isAdmin, OPEN);
-      expect(view.ornaments).toEqual([{ id: letters.publicLetter.id, ornament: 'star', nickname: '별명0' }]);
-      expect(view.stats).toEqual({ letters: 1, participants: 5, eligible: 4 });
+      expect(view.ornaments).toEqual([{ id: letters.publicLetter.id, ornament: 'star', slot: 0, nickname: '별명0' }]);
+      expect(view.stats).toEqual({ letters: 1, participants: 5, eligible: 5 });
       for (const letter of letters.privateLetters) expect(JSON.stringify(view.ornaments)).not.toContain(letter.id);
     }
   });
@@ -90,7 +91,7 @@ describe('private letters stay off the public tree and retain personal mailbox a
     state.participants = state.participants.filter(member => member.id !== recipient.id && member.id !== author.id);
     expect(eventView(state, recipient.id, false)).toMatchObject({ inboxCount: 0, me: null });
     expect((await request('event', { cookie: staleCookie })).data).toMatchObject({ inboxCount: 0, me: null });
-    const result = await request('admin', { cookie: operator() });
+    const result = await request('admin/private/letters', { cookie: privateOperator() });
     const entry = result.data.letters.find((entry: { id: string }) => entry.id === letters.legacy.id);
     expect(entry).toMatchObject({ body: '', recipientId: 'private' });
     for (const field of ['senderName', 'recipientName', 'authorId', 'memberId']) expect(entry).not.toHaveProperty(field);
@@ -102,13 +103,16 @@ describe('private letters stay off the public tree and retain personal mailbox a
     for (const cookie of [operator(), combined(0), combined(3)]) {
       const result = await request('admin', { cookie }); expect(result.status).toBe(200);
       expect(result.data).not.toHaveProperty('privateLetterCount');
-      expect(result.data.letters).toHaveLength(7);
+      expect(result.data.letters).toHaveLength(2);
       for (const letter of [letters.publicLetter, letters.hiddenPublic]) {
         const entry = result.data.letters.find((entry: { id: string }) => entry.id === letter.id);
         expect(entry).toEqual({ id: letter.id, body: readingOpen ? letter.body : '', ornament: letter.ornament, recipientId: null, createdAt: letter.createdAt, hidden: letter.hidden });
       }
+      const privateList = await request('admin/private/letters', { cookie: `${cookie}; kcc_private_admin=${signSession('operator', 'private-admin')}` });
+      expect(privateList.status).toBe(200); expect(privateList.data.letters).toHaveLength(5);
       for (const letter of letters.privateLetters) {
-        const entry = result.data.letters.find((entry: { id: string }) => entry.id === letter.id);
+        expect(result.data.letters.find((entry: { id: string }) => entry.id === letter.id)).toBeUndefined();
+        const entry = privateList.data.letters.find((entry: { id: string }) => entry.id === letter.id);
         expect(entry).toEqual({ id: letter.id, body: '', ornament: letter.ornament, recipientId: 'private', createdAt: letter.createdAt, hidden: letter.hidden,
           senderName: state.participants.find(member => member.id === letter.authorId)!.realName,
           recipientName: state.participants.find(member => member.id === letter.recipientId)!.realName });
@@ -140,18 +144,19 @@ describe('private letters stay off the public tree and retain personal mailbox a
 
   it('preserves private operator review and moderation while keeping participant counts and the tree private', async () => {
     const state = memory.state!; const letters = seed();
-    expect((await request(`admin/letters/${letters.named.id}`, { method: 'PATCH', cookie: operator(), input: { hidden: true } })).status).toBe(200);
-    expect((await request(`admin/letters/${letters.named.id}`, { cookie: operator() })).data.letter).toMatchObject({ body: letters.named.body, hidden: true, recipientId: 'private' });
+    expect((await request(`admin/letters/${letters.named.id}`, { method: 'PATCH', cookie: privateOperator(), input: { hidden: true } })).status).toBe(200);
+    expect((await request(`admin/letters/${letters.named.id}`, { cookie: privateOperator() })).data.letter).toMatchObject({ body: letters.named.body, hidden: true, recipientId: 'private' });
     expect((await request('event', { cookie: attendee(3) })).data).toMatchObject({ inboxCount: 2, stats: { letters: 1 } });
     expect((await request(`admin/letters/${letters.publicLetter.id}`, { method: 'PATCH', cookie: operator(), input: { hidden: true } })).status).toBe(200);
-    expect((await request('event')).data).toMatchObject({ ornaments: [], stats: { letters: 0, eligible: 3 } });
+    expect((await request('event')).data).toMatchObject({ ornaments: [], stats: { letters: 0, eligible: 5 } });
   });
 
   it('keeps private-only authors eligible for exactly one draw ball without putting their letters on the tree', () => {
     const state = memory.state!;
     for (let author = 0; author < 3; author++) { write(state, author, 4); write(state, author, 4); }
-    expect(eventView(state, null, false, OPEN)).toMatchObject({ ornaments: [], stats: { letters: 0, eligible: 3 } });
+    expect(eventView(state, null, false, OPEN)).toMatchObject({ ornaments: [], stats: { letters: 0, eligible: 5 } });
     reveal(state, OPEN); const draw = drawWinners(state, OPEN);
-    expect(draw.entrants).toHaveLength(3); expect(new Set(draw.entrants.map(ticket => ticket.id)).size).toBe(3);
+    expect(draw.entrants).toHaveLength(5); expect(new Set(draw.entrants.map(ticket => ticket.id)).size).toBe(5);
+    expect(draw.entrants.filter(ticket => ticket.ornament === 'bauble')).toHaveLength(2);
   });
 });

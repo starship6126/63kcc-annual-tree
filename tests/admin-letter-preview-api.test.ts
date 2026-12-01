@@ -20,6 +20,7 @@ import { GET } from '../app/api/[...path]/route';
 
 const HOST = 'https://kcc.example';
 const operator = () => `kcc_admin=${signSession('operator', 'admin')}`;
+const unlocked = (cookie = operator()) => `${cookie}; kcc_private_admin=${signSession('operator', 'private-admin')}`;
 const attendee = (index = 0) => `kcc_member=${signSession(memory.state!.participants[index].id, 'member')}`;
 const combined = (index: number) => `${operator()}; ${attendee(index)}`;
 async function request(path: string, options: { method?: 'GET' | 'PATCH'; cookie?: string; input?: unknown } = {}) {
@@ -39,7 +40,7 @@ function privateLetter() {
   Object.assign(letter, { operatorReadable: true, senderName: 'STORED-FORGED-NAME', recipientName: 'STORED-FORGED-RECIPIENT', nickname: 'STORED-FORGED-NICKNAME' });
   return letter;
 }
-const preview = (id: string, cookie = operator()) => request(`admin/letters/${id}`, { cookie });
+const preview = (id: string, cookie = unlocked()) => request(`admin/letters/${id}`, { cookie });
 function expectPrivateHeaders(response: Response) {
   expect(response.headers.get('cache-control')).toBe('private, no-store, max-age=0');
   expect(response.headers.get('vary')).toBe('Cookie');
@@ -56,11 +57,11 @@ describe('explicit single-letter operator moderation preview', () => {
   it.each([
     { readingOpen: false, hidden: false }, { readingOpen: true, hidden: false },
     { readingOpen: false, hidden: true }, { readingOpen: true, hidden: true },
-  ])('allows an authenticated operator one private body with readingOpen=$readingOpen hidden=$hidden', async ({ readingOpen, hidden }) => {
+  ])('allows an unlocked operator one private body with readingOpen=$readingOpen hidden=$hidden', async ({ readingOpen, hidden }) => {
     const state = memory.state!; const letter = privateLetter(); letter.hidden = hidden;
     if (readingOpen) reveal(state, OPEN);
     for (const cookie of [operator(), combined(0), combined(1), combined(2)]) {
-      const result = await preview(letter.id, cookie);
+      const result = await preview(letter.id, unlocked(cookie));
       expect(result.status).toBe(200);
       expect(result.data).toEqual({ letter: { id: letter.id, body: letter.body, ornament: 'heart', recipientId: 'private', createdAt: letter.createdAt, hidden } });
       expectPrivateHeaders(result.response);
@@ -69,7 +70,11 @@ describe('explicit single-letter operator moderation preview', () => {
     }
     expect(memory.writes).toBe(0); expect(memory.state).toEqual(state);
     const adminList = await request('admin', { cookie: operator() });
-    const entry = adminList.data.letters.find((entry: { id: string }) => entry.id === letter.id);
+    expect(adminList.data.letters).toEqual([]);
+    expect(JSON.stringify(adminList.data)).not.toContain(letter.id);
+    expect((await request('admin', { cookie: unlocked() })).data.letters).toEqual([]);
+    const privateList = await request('admin/private/letters', { cookie: unlocked() });
+    const entry = privateList.data.letters.find((entry: { id: string }) => entry.id === letter.id);
     expect(entry.body).toBe('');
     expect(entry).toMatchObject({ senderName: state.participants[0].realName, recipientName: state.participants[1].realName, recipientId: 'private' });
     for (const field of ['senderVisibility', 'authorId', 'nickname', 'operatorReadable']) expect(entry).not.toHaveProperty(field);
@@ -84,6 +89,7 @@ describe('explicit single-letter operator moderation preview', () => {
       `kcc_admin=${signSession(memory.state!.participants[0].id, 'admin')}`,
       `kcc_admin=${signSession('operator', 'admin', OPEN - 24 * 60 * 60 * 1000 - 1)}`,
       'kcc_admin=tampered-session',
+      `kcc_private_admin=${signSession('operator', 'private-admin')}`,
     ];
     for (const cookie of cookies) {
       const result = await request(`admin/letters/${letter.id}`, { cookie });
@@ -110,12 +116,13 @@ describe('explicit single-letter operator moderation preview', () => {
       expect((await request('letters?mode=public', { cookie })).data.letters).toEqual([]);
     }
     expect((await request('letters?mode=inbox', { cookie: combined(2) })).data.letters).toEqual([]);
-    expect((await request('admin', { cookie: operator() })).data.letters[0].body).toBe('');
+    expect((await request('admin', { cookie: operator() })).data.letters).toEqual([]);
+    expect((await request('admin/private/letters', { cookie: unlocked() })).data.letters[0].body).toBe('');
   });
 
   it('lets operators inspect hidden content while participant detail stays unavailable', async () => {
     const letter = privateLetter();
-    const changed = await request(`admin/letters/${letter.id}`, { method: 'PATCH', cookie: operator(), input: { hidden: true } });
+    const changed = await request(`admin/letters/${letter.id}`, { method: 'PATCH', cookie: unlocked(), input: { hidden: true } });
     expect(changed.status).toBe(200);
     expect((await preview(letter.id)).data.letter).toMatchObject({ body: letter.body, hidden: true });
     reveal(memory.state!, OPEN);
@@ -136,7 +143,7 @@ describe('explicit single-letter operator moderation preview', () => {
     const state = memory.state!;
     const publicLetter = write(state, 0, null, 'ONE-PUBLIC-BODY');
     const second = privateLetter();
-    const result = await preview(publicLetter.id);
+    const result = await preview(publicLetter.id, operator());
     expect(result.data).toEqual({ letter: { id: publicLetter.id, body: publicLetter.body, ornament: 'star', recipientId: null, createdAt: publicLetter.createdAt, hidden: false } });
     expect(JSON.stringify(result.data)).not.toContain(second.body);
     const adminList = await request('admin', { cookie: operator() });
@@ -146,5 +153,24 @@ describe('explicit single-letter operator moderation preview', () => {
       const bulk = await request(path, { cookie: operator() });
       expect(bulk.status).toBe(404); expect(JSON.stringify(bulk.data)).not.toContain(second.body);
     }
+  });
+
+  it('requires a fresh private scope for private review and moderation while public controls remain available', async () => {
+    const state = memory.state!; const letter = privateLetter(); const publicLetter = write(state, 2);
+    const before = structuredClone(state);
+    const expiredScope = `${operator()}; kcc_private_admin=${signSession('operator', 'private-admin', OPEN - 15 * 60_000 - 1)}`;
+    const wrongScope = `${operator()}; kcc_private_admin=${signSession('operator', 'admin')}`;
+    for (const cookie of [operator(), combined(0), combined(1), combined(2), expiredScope, wrongScope]) {
+      expect((await preview(letter.id, cookie)).status).toBe(403);
+      expect((await request('admin/private/letters', { cookie })).status).toBe(403);
+      expect((await request(`admin/letters/${letter.id}`, { method: 'PATCH', cookie, input: { hidden: true } })).status).toBe(403);
+    }
+    const scopeOnly = `kcc_private_admin=${signSession('operator', 'private-admin')}`;
+    expect((await request('admin/private/letters', { cookie: scopeOnly })).status).toBe(401);
+    expect((await request(`admin/letters/${letter.id}`, { method: 'PATCH', cookie: scopeOnly, input: { hidden: true } })).status).toBe(401);
+    expect(memory.state).toEqual(before); expect(memory.writes).toBe(0);
+    expect((await preview(publicLetter.id, operator())).status).toBe(200);
+    expect((await request(`admin/letters/${publicLetter.id}`, { method: 'PATCH', cookie: operator(), input: { hidden: true } })).status).toBe(200);
+    expect((await preview(letter.id, unlocked())).status).toBe(200);
   });
 });

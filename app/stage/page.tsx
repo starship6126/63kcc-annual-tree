@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Expand, Snowflake } from 'lucide-react';
 import type { Draw, EventView, Letter } from '../../lib/types';
 import { ornamentPosition } from '../../lib/ornament-layout';
-import { getTreePage, ORNAMENTS_PER_TREE } from '../../lib/tree-pages';
+import { getOrnamentTreePage, getOrnamentTreePageIndex, ORNAMENTS_PER_TREE } from '../../lib/tree-pages';
 import { getPresentationLimits, paginateLetter, shouldAutoPresentDraw } from '../../lib/presentation';
 import { api } from '../../components/api';
 import { Modal, OrnamentIcon } from '../../components/ui';
@@ -171,7 +171,7 @@ export default function StagePage() {
     try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
     catch { setError('브라우저의 전체화면 기능을 사용해주세요.'); }
   }, []);
-  const tree = getTreePage(event?.ornaments ?? [], treePageIndex);
+  const tree = getOrnamentTreePage(event?.ornaments ?? [], treePageIndex);
   useEffect(() => { setTreePageIndex(tree.index); }, [tree.index]);
   const publicLetters = useMemo(() => new Map(letters.map(letter => [letter.id, letter])), [letters]);
   const ornamentNicknames = useMemo(() => new Map((event?.ornaments ?? []).flatMap(ornament => ornament.nickname ? [[ornament.id, ornament.nickname] as const] : [])), [event?.ornaments]);
@@ -222,8 +222,8 @@ export default function StagePage() {
   const selectLetter = useCallback((id: string | null, page = 0) => {
     setSelectedLetterId(id); setLetterPage(page);
     if (id) {
-      const index = event?.ornaments.findIndex(ornament => ornament.id === id) ?? -1;
-      if (index >= 0) setTreePageIndex(Math.floor(index / ORNAMENTS_PER_TREE));
+      const ornament = event?.ornaments.find(ornament => ornament.id === id);
+      if (ornament) setTreePageIndex(getOrnamentTreePageIndex(event?.ornaments ?? [], ornament.slot));
     }
   }, [event?.ornaments]);
   useEffect(() => {
@@ -269,8 +269,9 @@ export default function StagePage() {
           <div className="stage-ornaments" aria-label="트리에 걸린 편지 장식">
             {ornaments.map((letter, index) => {
               const nickname = ornamentNicknames.get(letter.id);
+              const slot = letter.slot ?? tree.slotPage * ORNAMENTS_PER_TREE + index;
               const canRead = Boolean(event?.readingOpen && publicLetters.has(letter.id));
-              return <button key={letter.id} data-ornament-id={letter.id} className="tree-ornament stage-ornament" style={stageOrnamentPosition(index, ornaments.length, letter.id)} disabled={!canRead} onClick={() => { if (canRead) selectLetter(letter.id); }} title={nickname} aria-label={canRead ? nickname ? `${nickname} 닉네임의 전체편지 읽기` : `${index + 1}번째 전체편지 읽기` : nickname ? `${nickname} 닉네임의 편지 장식` : '트리에 걸린 편지 장식'}><StageOrnament kind={letter.ornament} />{nickname ? <span className="stage-ornament-label">{nickname}</span> : null}</button>;
+              return <button key={letter.id} data-ornament-id={letter.id} className="tree-ornament stage-ornament" style={stageOrnamentPosition(slot % ORNAMENTS_PER_TREE, ORNAMENTS_PER_TREE, letter.id)} disabled={!canRead} onClick={() => { if (canRead) selectLetter(letter.id); }} title={nickname} aria-label={canRead ? nickname ? `${nickname} 닉네임의 전체편지 읽기` : `${slot + 1}번째 전체편지 읽기` : nickname ? `${nickname} 닉네임의 편지 장식` : '트리에 걸린 편지 장식'}><StageOrnament kind={letter.ornament} />{nickname ? <span className="stage-ornament-label">{nickname}</span> : null}</button>;
             })}
           </div>
         </div>
@@ -292,8 +293,8 @@ export default function StagePage() {
     </div>
 
     {error || lettersError ? <p className="error-text stage-error" role="alert">{error || lettersError}</p> : null}
-    {activeLetter && !drawView ? <Modal title="우리에게 도착한 마음" className="stage-letter-modal" onClose={() => selectLetter(null)}>
-      <div className="stage-letter"><div className="stage-letter-meta"><OrnamentIcon kind={activeLetter.ornament} /><span>{activeNickname ? `${activeNickname} 닉네임의 마음` : '익명의 마음으로부터'}</span></div><p ref={bodyRef} className="stage-paged-body" tabIndex={0} role="region" aria-label="편지 본문 · 내용이 길면 이 영역에서 스크롤할 수 있어요">{pages[pageIndex]}</p></div>
+    {activeLetter && !drawView ? <Modal title="전체편지" className="stage-letter-modal" onClose={() => selectLetter(null)}>
+      <div className="stage-letter"><div className="stage-letter-meta"><OrnamentIcon kind={activeLetter.ornament} /><span>{activeNickname ? `${activeNickname} 닉네임의 편지` : '익명 편지'}</span></div><p ref={bodyRef} className="stage-paged-body" tabIndex={0} role="region" aria-label="편지 본문 · 내용이 길면 이 영역에서 스크롤할 수 있어요">{pages[pageIndex]}</p></div>
       <div className="stage-letter-navigation">
         {pages.length > 1 ? <div className="stage-page-navigation" aria-label="편지 페이지 이동"><button className="btn btn-subtle" disabled={pageIndex === 0} onClick={() => setLetterPage(page => Math.max(0, page - 1))}><ArrowLeft />이전 쪽</button><span aria-live="polite">{pageIndex + 1} / {pages.length}쪽</span><button className="btn btn-subtle" disabled={pageIndex === pages.length - 1} onClick={() => setLetterPage(page => Math.min(pages.length - 1, page + 1))}>다음 쪽<ArrowRight /></button></div> : <p className="stage-page-single">1 / 1쪽</p>}
         <div className="stage-document-navigation" aria-label="다른 편지 선택"><button className="btn btn-subtle" disabled={letterIndex <= 0} onClick={() => selectLetter(letters[letterIndex - 1]?.id ?? null)}><ArrowLeft />이전 편지</button><span>{letterIndex + 1} / {letters.length}장</span><button className="btn btn-subtle" disabled={letterIndex >= letters.length - 1} onClick={() => selectLetter(letters[letterIndex + 1]?.id ?? null)}>다음 편지<ArrowRight /></button></div>

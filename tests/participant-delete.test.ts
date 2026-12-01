@@ -35,8 +35,10 @@ describe('removing one participant from an event', () => {
   it('allows removing a non-entrant during a running race and leaves the race snapshot unchanged', () => {
     const state = fixture(); for (let index = 0; index < 3; index++) write(state, index);
     reveal(state, OPEN); drawWinners(state, OPEN); const before = structuredClone(state.draw);
-    expect(removeParticipant(state, state.participants[3].ticketId)).toEqual({ deleted: true, removedLetters: 0, removedCodes: 1 });
-    expect(state.draw).toEqual(before); expect(state.participants).toHaveLength(3);
+    state.codes.push({ hash: 'late-code', claimedBy: null });
+    const late = register(state, 'late-code', { realName: '늦은참여자', nickname: '새로온별' }, OPEN + 1000)!;
+    expect(removeParticipant(state, late.ticketId)).toEqual({ deleted: true, removedLetters: 0, removedCodes: 1 });
+    expect(state.draw).toEqual(before); expect(state.participants).toHaveLength(4);
   });
 
   it.each(['complete', 'legacy'] as const)('preserves all saved %s draw fields when a former entrant is removed', mode => {

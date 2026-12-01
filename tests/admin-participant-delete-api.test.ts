@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { drawWinners, eligibleTickets, reveal, type State } from '../lib/domain';
+import { drawWinners, eligibleTickets, register, reveal, type State } from '../lib/domain';
 import { digest, signSession } from '../lib/security';
 import { fixture, OPEN, write } from './fixtures';
 
@@ -101,7 +101,8 @@ describe('operator deletes one participant atomically', () => {
     const state = memory.state!;
     for (let index = 0; index < 3; index++) write(state, index);
     reveal(state, OPEN); const draw = drawWinners(state, OPEN); const running = structuredClone(draw);
-    const nonEntrant = state.participants[3];
+    state.codes.push({ hash: 'late-code', claimedBy: null });
+    const nonEntrant = register(state, 'late-code', { realName: '늦은등록', nickname: '늦은별명' }, OPEN)!;
     expect((await remove(nonEntrant.ticketId)).data).toEqual({ deleted: true, removedLetters: 0, removedCodes: 1 });
     expect(memory.state!.draw).toEqual(running);
     memory.state!.draw = { ...running, status: 'complete', winners: running.entrants.slice(0, 3), completedAt: new Date(OPEN + 30_000).toISOString() };

@@ -1,5 +1,5 @@
 import { get, put, BlobPreconditionFailedError } from '@vercel/blob';
-import { initialState, type State } from './domain';
+import { ensureTreeSlots, initialState, type State } from './domain';
 const PATH = 'event/kcc-63-state.json';
 export interface Snapshot { state: State; etag: string | null }
 export interface Adapter { read(): Promise<Snapshot>; write(state: State, etag: string | null): Promise<void> }
@@ -22,6 +22,7 @@ export function conflict(error: unknown): boolean {
 export async function transact<T>(fn: (state: State) => T, adapter: Adapter = blobAdapter, _now = Date.now()): Promise<T> {
   for (let attempt = 0; attempt < 8; attempt++) {
     const { state, etag } = await adapter.read();
+    ensureTreeSlots(state);
     const result = fn(state); state.revision++;
     try { await adapter.write(state, etag); return result; }
     catch (error) { if (!conflict(error) || attempt === 7) throw error; }

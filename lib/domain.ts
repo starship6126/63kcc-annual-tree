@@ -9,6 +9,8 @@ export const ORNAMENTS: Ornament[] = ['bauble', 'star', 'heart', 'gift', 'bell',
 export interface Member extends Participant { codeHash: string; nicknameKey: string; ticketId: string }
 export interface StoredLetter extends Letter {
   authorId: string;
+  /** Permanent public-tree position. Private letters keep a previously assigned slot. */
+  treeSlot?: number;
   /** Legacy metadata only. This flag never grants operator access. */
   operatorReadable?: boolean;
 }
@@ -16,13 +18,49 @@ export interface State {
   revision: number; revealedAt: string | null; expired: boolean; writingOpen?: boolean; readingOpen?: boolean;
   codes: { hash: string; claimedBy: string | null; id?: string; encryptedCode?: string; createdAt?: string }[];
   participants: Member[]; letters: StoredLetter[]; draw: Draw | null;
+  nextTreeSlot?: number;
   attempts: { key: string; count: number; until: number }[];
 }
 export class AppError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 export function initialState(): State {
-  return { revision: 0, revealedAt: null, expired: false, writingOpen: true, readingOpen: false, codes: [], participants: [], letters: [], draw: null, attempts: [] };
+  return { revision: 0, revealedAt: null, expired: false, writingOpen: true, readingOpen: false, codes: [], participants: [], letters: [], nextTreeSlot: 0, draw: null, attempts: [] };
+}
+const validTreeSlot = (slot: unknown): slot is number => typeof slot === 'number' && Number.isSafeInteger(slot) && slot >= 0 && slot < Number.MAX_SAFE_INTEGER;
+/** Derive the same legacy positions for GET and the first subsequent write. */
+function treeSlots(state: State): { slots: Map<StoredLetter, number>; next: number } {
+  const slots = new Map<StoredLetter, number>();
+  const occupied = new Set<number>();
+  let next = Number.isSafeInteger(state.nextTreeSlot) && state.nextTreeSlot! >= 0 ? state.nextTreeSlot! : 0;
+  for (const letter of state.letters) {
+    if (!validTreeSlot(letter.treeSlot)) continue;
+    next = Math.max(next, letter.treeSlot + 1);
+    if (!occupied.has(letter.treeSlot)) { slots.set(letter, letter.treeSlot); occupied.add(letter.treeSlot); }
+  }
+  // Visible legacy ornaments used this filtered order before slots existed.
+  // Hidden records must not displace those already visible on the tree.
+  const pending = [
+    ...state.letters.filter(letter => letter.recipientId === null && !letter.hidden),
+    ...state.letters.filter(letter => letter.recipientId === null && letter.hidden),
+    ...state.letters.filter(letter => letter.recipientId !== null && validTreeSlot(letter.treeSlot)),
+  ];
+  for (const letter of pending) {
+    if (slots.has(letter)) continue;
+    if (next >= Number.MAX_SAFE_INTEGER) throw new AppError(503, '트리 장식 위치를 확인할 수 없어요.');
+    slots.set(letter, next++);
+  }
+  return { slots, next };
+}
+/** Persist legacy migration before a write can remove or hide a public record. */
+export function ensureTreeSlots(state: State): void {
+  const { slots, next } = treeSlots(state);
+  for (const letter of state.letters) {
+    const slot = slots.get(letter);
+    if (slot !== undefined) letter.treeSlot = slot;
+    else delete letter.treeSlot;
+  }
+  state.nextTreeSlot = next;
 }
 export function expiresAt(_state: State): number | null {
   return null;
@@ -43,7 +81,7 @@ export function purgeExpired(_state: State, _now = Date.now()): boolean {
   return false;
 }
 export function eraseEvent(state: State) {
-  state.participants = []; state.codes = []; state.letters = []; state.draw = null; state.attempts = []; state.expired = true;
+  state.participants = []; state.codes = []; state.letters = []; state.nextTreeSlot = 0; state.draw = null; state.attempts = []; state.expired = true;
   state.writingOpen = false; state.readingOpen = false;
 }
 export function assertAlive(state: State, _now = Date.now()) {
@@ -86,6 +124,7 @@ export function removeParticipant(state: State, ticketId: string) {
   if (!participant) throw new AppError(404, '참여자를 찾을 수 없어요.');
   if (state.draw?.status === 'running' && state.draw.entrants.some(ticket => ticket.id === ticketId))
     throw new AppError(409, '추첨에 참여 중인 사용자는 경기가 끝난 뒤 삭제할 수 있어요.');
+  ensureTreeSlots(state);
   const lettersBefore = state.letters.length;
   const codesBefore = state.codes.length;
   state.letters = state.letters.filter(letter => letter.authorId !== participant.id && letter.recipientId !== participant.id);
@@ -113,20 +152,28 @@ export function saveLetter(state: State, memberId: string, input: Record<string,
     const old = state.letters.find(l => l.id === id && l.authorId === memberId);
     if (!old) throw new AppError(404, '편지를 찾을 수 없어요.');
     if (old.hidden) throw new AppError(403, '운영자가 숨긴 편지는 수정할 수 없어요.');
+    ensureTreeSlots(state);
     // Public IDs can already be associated with a nickname. A private edit must
     // not keep that public identifier and expose its anonymous sender later.
     if (old.recipientId === null && fields.recipientId !== null) old.id = randomUUID();
     Object.assign(old, fields);
+    if (old.recipientId === null && old.treeSlot === undefined) {
+      ensureTreeSlots(state);
+    }
     delete old.operatorReadable; delete old.senderName;
     return old;
   }
+  ensureTreeSlots(state);
   const letter: StoredLetter = { id: randomUUID(), authorId: memberId, ...fields, createdAt: new Date(now).toISOString(), hidden: false };
-  state.letters.push(letter); return letter;
+  state.letters.push(letter);
+  if (letter.recipientId === null) ensureTreeSlots(state);
+  return letter;
 }
 export function removeLetter(state: State, memberId: string, id: string, now = Date.now()) {
   assertWriting(state, now); memberFor(state, memberId);
   const index = state.letters.findIndex(l => l.id === id && l.authorId === memberId);
   if (index < 0) throw new AppError(404, '편지를 찾을 수 없어요.');
+  ensureTreeSlots(state);
   state.letters.splice(index, 1);
 }
 export function safeLetter(letter: StoredLetter, state: State, owner: boolean): Letter {
@@ -161,7 +208,7 @@ export function listLetters(state: State, memberId: string, mode: string, now = 
 export function eligibleTickets(state: State): Ticket[] {
   const firstLetter = new Map<string, StoredLetter>();
   for (const l of state.letters) if (!l.hidden && !firstLetter.has(l.authorId)) firstLetter.set(l.authorId, l);
-  return state.participants.filter(p => firstLetter.has(p.id)).map(p => ({ id: p.ticketId, realName: p.realName, nickname: p.realName, ornament: firstLetter.get(p.id)!.ornament }));
+  return state.participants.map(p => ({ id: p.ticketId, realName: p.realName, nickname: p.realName, ornament: firstLetter.get(p.id)?.ornament ?? 'bauble' }));
 }
 /** Resolve saved tickets without changing their IDs, race order, or persisted result. */
 export function safeDraw(state: State, draw: Draw): Draw {
@@ -194,7 +241,7 @@ export function drawWinners(state: State, now = Date.now()): Draw {
   if (state.draw) return isDrawDue(state, now) ? finishDraw(state, now) : state.draw;
   if (isWritingOpen(state) || !isReadingOpen(state)) throw new AppError(403, '편지 작성을 마감하고 열람을 공개한 뒤 추첨할 수 있어요.');
   const entrants = eligibleTickets(state);
-  if (entrants.length < 3) throw new AppError(400, '편지를 쓴 참여자가 3명 이상이어야 추첨할 수 있어요.');
+  if (entrants.length < 3) throw new AppError(400, '입장한 참여자가 3명 이상이어야 추첨할 수 있어요.');
   state.draw = { entrants, winners: [], drawnAt: new Date(now).toISOString(), seed: randomBytes(16).toString('hex'), engineVersion: 1, status: 'running' };
   return state.draw;
 }
@@ -224,14 +271,15 @@ export function eventView(state: State, memberId: string | null, isAdmin: boolea
   const currentMember = alive ? state.participants.find(p => p.id === memberId) : undefined;
   const inboxCount = currentMember ? state.letters.filter(l => !l.hidden && l.recipientId === currentMember.id).length : 0;
   const nicknames = new Map(state.participants.map(p => [p.id, p.nickname]));
+  const slots = alive ? treeSlots(state).slots : new Map<StoredLetter, number>();
   return { phase: currentPhase, writingOpen: isWritingOpen(state), readingOpen: isReadingOpen(state), opensAt: OPENS_AT, closesAt: CLOSES_AT, revealedAt: state.revealedAt,
     expiresAt: null, inboxCount,
-    stats: { letters: letters.length, participants: alive ? state.participants.length : 0, eligible: alive ? eligibleTickets(state).length : 0 },
+    stats: { letters: letters.length, participants: alive ? state.participants.length : 0, eligible: alive ? state.participants.length : 0 },
     ornaments: letters.map(l => {
       // Public ornaments show registered nicknames. Private letters never enter
       // this projection, regardless of who is viewing the tree.
       const nickname = nicknames.get(l.authorId);
-      return { id: l.id, ornament: l.ornament, ...(nickname ? { nickname } : {}) };
+      return { id: l.id, ornament: l.ornament, slot: slots.get(l)!, ...(nickname ? { nickname } : {}) };
     }),
     me: safeMember(currentMember), isAdmin, draw: alive && state.draw ? safeDraw(state, state.draw) : null };
 }

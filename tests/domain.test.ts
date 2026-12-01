@@ -252,26 +252,56 @@ describe('one-person-one-ball lucky draw', () => {
     setReadingOpen(state, true);
     expect(drawWinners(state, OPEN)).toMatchObject({ status: 'running', winners: [] });
   });
-  it('counts each valid author once regardless of letter count and public/private mix', () => {
+  it('includes every admitted participant once regardless of letter count, visibility or no letters', () => {
     const state = fixture(5);
     write(state, 0); write(state, 0, 1); write(state, 0, 2);
     write(state, 1, 2); write(state, 2);
     write(state, 3).hidden = true;
     const tickets = eligibleTickets(state);
-    expect(tickets.map(t => t.id)).toEqual(state.participants.slice(0, 3).map(p => p.ticketId));
+    expect(tickets.map(t => t.id)).toEqual(state.participants.map(p => p.ticketId));
     expect(tickets.every(t => !state.participants.some(p => p.id === t.id))).toBe(true);
-    expect(tickets).toHaveLength(3);
-    expect(tickets.map(t => t.realName)).toEqual(state.participants.slice(0, 3).map(p => p.realName));
+    expect(tickets).toHaveLength(5);
+    expect(tickets.map(t => t.realName)).toEqual(state.participants.map(p => p.realName));
+    expect(tickets.map(t => t.ornament)).toEqual(['star', 'star', 'star', 'bauble', 'bauble']);
     expect(tickets.every(t => !('codeHash' in t) && !('body' in t) && t.nickname === t.realName)).toBe(true);
   });
 
   it('requires manual release and three eligible people', () => {
-    const state = fixture(); write(state, 0); write(state, 1);
+    const state = fixture(2); write(state, 0); write(state, 1);
     status(() => drawWinners(state, OPEN), 403);
     status(() => drawWinners(state, CLOSE), 403);
     reveal(state, CLOSE);
     status(() => drawWinners(state, CLOSE), 400);
     expect(state.draw).toBeNull();
+  });
+
+  it('starts a race for three admitted participants who have never submitted a letter', () => {
+    const state = fixture(3);
+    expect(eventView(state, null, false).stats).toMatchObject({ letters: 0, participants: 3, eligible: 3 });
+    reveal(state, CLOSE);
+    expect(drawWinners(state, CLOSE).entrants).toEqual(state.participants.map(member => ({
+      id: member.ticketId, realName: member.realName, nickname: member.realName, ornament: 'bauble',
+    })));
+  });
+
+  it('uses the first non-hidden chosen ornament even when that letter is private', () => {
+    const state = fixture(3); const author = state.participants[0].id;
+    const hidden = saveLetter(state, author, { body: '숨긴 편지', ornament: 'heart' }); hidden.hidden = true;
+    saveLetter(state, author, { body: '개인 편지', ornament: 'bell', recipientId: state.participants[1].id });
+    saveLetter(state, author, { body: '공개 편지', ornament: 'gift' });
+    expect(eligibleTickets(state).map(ticket => ticket.ornament)).toEqual(['bell', 'bauble', 'bauble']);
+  });
+
+  it('keeps admission eligibility after hiding or deleting all letters and preserves a saved draw snapshot', () => {
+    const state = fixture(3); const letter = write(state, 0);
+    letter.hidden = true;
+    expect(eligibleTickets(state)).toHaveLength(3);
+    expect(eligibleTickets(state)[0].ornament).toBe('bauble');
+    removeLetter(state, state.participants[0].id, letter.id);
+    reveal(state, CLOSE); const draw = structuredClone(drawWinners(state, CLOSE));
+    setWritingOpen(state, true); write(state, 0);
+    expect(state.draw).toEqual(draw);
+    expect(eligibleTickets(state)[0].ornament).toBe('star');
   });
 
   it('starts an immutable race without picking winners, then persists its first three arrivals', () => {
@@ -419,7 +449,7 @@ describe('public event metadata and throttle windows', () => {
   it('omits private letters entirely from public metadata while preserving their draw eligibility', () => {
     const state = fixture(); write(state, 0, 1, '절대누출금지'); write(state, 2).hidden = true;
     const view = eventView(state, null, false, OPEN);
-    expect(view.stats).toEqual({ letters: 0, participants: 4, eligible: 1 });
+    expect(view.stats).toEqual({ letters: 0, participants: 4, eligible: 4 });
     expect(view.ornaments).toEqual([]); expect(view.inboxCount).toBe(0);
     expect(view.me).toBeNull(); expect(view.isAdmin).toBe(false);
     expect(view.revealedAt).toBeNull(); expect(view.expiresAt).toBeNull();

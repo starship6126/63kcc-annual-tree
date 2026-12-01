@@ -20,6 +20,7 @@ import { GET } from '../app/api/[...path]/route';
 
 const HOST = 'https://kcc.example';
 const operator = () => `kcc_admin=${signSession('operator', 'admin')}`;
+const unlocked = (cookie = operator()) => `${cookie}; kcc_private_admin=${signSession('operator', 'private-admin')}`;
 const attendee = (index = 0) => `kcc_member=${signSession(memory.state!.participants[index].id, 'member')}`;
 const combined = (index: number) => `${operator()}; ${attendee(index)}`;
 async function request(path: string, options: { method?: 'GET' | 'POST' | 'PATCH'; cookie?: string; input?: unknown } = {}) {
@@ -47,7 +48,11 @@ describe('management letter lists redact private bodies', () => {
     Object.assign(old, { operatorReadable: true, senderVisibility: 'named', senderName: 'STORED-FORGED-NAME' });
     if (readingOpen) reveal(memory.state!, OPEN);
     for (const cookie of [operator(), combined(0), combined(1)]) {
-      const result = await request('admin', { cookie });
+      const ordinary = await request('admin', { cookie });
+      expect(ordinary.status).toBe(200); expect(ordinary.data.letters).toEqual([]);
+      expect(JSON.stringify(ordinary.data)).not.toContain(old.id);
+      expect((await request('admin/private/letters', { cookie })).status).toBe(403);
+      const result = await request('admin/private/letters', { cookie: unlocked(cookie) });
       expect(result.status).toBe(200);
       const entry = result.data.letters.find((letter: { id: string }) => letter.id === old.id);
       expect(entry.body).toBe('');
@@ -112,7 +117,9 @@ describe('private sender identity is chosen by the author and disclosed only to 
     expect((await request('letters?mode=inbox', { cookie: combined(2) })).data.letters).toEqual([]);
     for (const cookie of [operator(), combined(0), combined(1), combined(2)]) {
       const admin = await request('admin', { cookie });
-      const entry = admin.data.letters.find((entry: { id: string }) => entry.id === id);
+      expect(admin.data.letters).toEqual([]);
+      const privateList = await request('admin/private/letters', { cookie: unlocked(cookie) });
+      const entry = privateList.data.letters.find((entry: { id: string }) => entry.id === id);
       expect(entry.body).toBe('');
       expect(entry).toMatchObject({ senderName: '실명0', recipientName: '실명1' });
       for (const field of ['senderVisibility', 'authorId', 'operatorReadable']) expect(entry).not.toHaveProperty(field);
@@ -136,8 +143,9 @@ describe('private sender identity is chosen by the author and disclosed only to 
     }
     const admin = await request('admin', { cookie: operator() });
     const text = JSON.stringify(admin.data.letters);
-    for (const value of ['NAMED-PRIVATE-SENTINEL', 'senderVisibility', 'authorId']) expect(text).not.toContain(value);
-    expect(admin.data.letters.find((entry: { id: string }) => entry.id === id)).toMatchObject({ body: '', senderName: '실명0', recipientName: '실명1', recipientId: 'private' });
+    for (const value of [id, 'NAMED-PRIVATE-SENTINEL', 'senderName', 'senderVisibility', 'authorId']) expect(text).not.toContain(value);
+    const privateList = await request('admin/private/letters', { cookie: unlocked() });
+    expect(privateList.data.letters.find((entry: { id: string }) => entry.id === id)).toMatchObject({ body: '', senderName: '실명0', recipientName: '실명1', recipientId: 'private' });
     // Organizer participation management remains explicitly available.
     expect(admin.data.participants[0]).toMatchObject({ realName: '실명0', nickname: '별명0' });
   });

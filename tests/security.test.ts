@@ -9,6 +9,13 @@ beforeEach(() => vi.stubEnv('SESSION_SECRET', KEY));
 afterEach(() => vi.unstubAllEnvs());
 
 describe('session integrity, roles, and exact expiration', () => {
+  it('keeps private management scopes separate and expires them exactly after fifteen minutes', () => {
+    const token = signSession('operator', 'private-admin', NOW);
+    expect(readSession(token, 'private-admin', NOW + 15 * 60_000 - 1)).toBe('operator');
+    expect(readSession(token, 'private-admin', NOW + 15 * 60_000)).toBeNull();
+    expect(readSession(token, 'admin', NOW)).toBeNull(); expect(readSession(token, 'member', NOW)).toBeNull();
+    for (const role of ['admin', 'member'] as const) expect(readSession(signSession('operator', role, NOW), 'private-admin', NOW)).toBeNull();
+  });
   it.each(['member', 'admin'] as const)('round-trips a %s session and rejects cross-role reuse', role => {
     const session = signSession('account-id', role, NOW);
     expect(readSession(session, role, NOW)).toBe('account-id');

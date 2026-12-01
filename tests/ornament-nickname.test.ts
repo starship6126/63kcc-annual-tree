@@ -59,7 +59,7 @@ describe('public ornament nickname metadata', () => {
     const state = memory.state!;
     const letter = write(state, 0);
     const view = eventView(state, null, false, OPEN);
-    expect(view.ornaments).toEqual([{ id: letter.id, ornament: 'star', nickname: state.participants[0].nickname }]);
+    expect(view.ornaments).toEqual([{ id: letter.id, ornament: 'star', slot: 0, nickname: state.participants[0].nickname }]);
     const metadata = JSON.stringify(view.ornaments);
     for (const value of [state.participants[0].realName, state.participants[0].id, state.participants[0].ticketId, state.participants[0].codeHash]) expect(metadata).not.toContain(value);
   });
@@ -69,7 +69,7 @@ describe('public ornament nickname metadata', () => {
     const letters = mixedLetters(state);
     if (readingOpen) reveal(state, OPEN);
     const expected = [
-      { id: letters.publicLetter.id, ornament: 'star', nickname: state.participants[0].nickname },
+      { id: letters.publicLetter.id, ornament: 'star', slot: 0, nickname: state.participants[0].nickname },
     ];
     for (const memberId of [null, ...state.participants.map(member => member.id)]) {
       for (const isAdmin of [false, true]) {
@@ -86,7 +86,7 @@ describe('public ornament nickname metadata', () => {
     const hidden = write(state, 2); hidden.hidden = true;
     const deleted = write(state, 3); removeLetter(state, state.participants[3].id, deleted.id, OPEN);
     const ornaments = eventView(state, null, false, OPEN).ornaments;
-    expect(ornaments).toEqual([{ id: visible.id, ornament: 'star', nickname: state.participants[0].nickname }]);
+    expect(ornaments).toEqual([{ id: visible.id, ornament: 'star', slot: 0, nickname: state.participants[0].nickname }]);
     for (const value of [hidden.id, deleted.id, '별명2', '별명3']) expect(JSON.stringify(ornaments)).not.toContain(value);
   });
 
@@ -103,11 +103,11 @@ describe('public ornament nickname metadata', () => {
   it('ignores input nicknames and uses the authenticated account for new and edited public letters', () => {
     const state = memory.state!;
     const author = state.participants[0];
-    const input = { body: 'PUBLIC-BODY', ornament: 'bell', nickname: 'FORGED-NICKNAME', senderName: 'FORGED-NAME', authorId: state.participants[2].id };
+    const input = { body: 'PUBLIC-BODY', ornament: 'bell', slot: 0, nickname: 'FORGED-NICKNAME', senderName: 'FORGED-NAME', authorId: state.participants[2].id };
     const letter = saveLetter(state, author.id, input, undefined, OPEN);
-    expect(eventView(state, null, false, OPEN).ornaments).toEqual([{ id: letter.id, ornament: 'bell', nickname: author.nickname }]);
-    saveLetter(state, author.id, { ...input, ornament: 'gift', nickname: state.participants[2].nickname }, letter.id, OPEN);
-    expect(eventView(state, null, false, OPEN).ornaments).toEqual([{ id: letter.id, ornament: 'gift', nickname: author.nickname }]);
+    expect(eventView(state, null, false, OPEN).ornaments).toEqual([{ id: letter.id, ornament: 'bell', slot: 0, nickname: author.nickname }]);
+    saveLetter(state, author.id, { ...input, ornament: 'gift', slot: 0, nickname: state.participants[2].nickname }, letter.id, OPEN);
+    expect(eventView(state, null, false, OPEN).ornaments).toEqual([{ id: letter.id, ornament: 'gift', slot: 0, nickname: author.nickname }]);
     expect(letter).not.toHaveProperty('nickname');
   });
 
@@ -115,12 +115,12 @@ describe('public ornament nickname metadata', () => {
     const state = memory.state!;
     const letter = write(state, 0);
     const publicId = letter.id;
-    const input = { body: 'CHANGED-BODY', ornament: 'snow', nickname: 'FORGED-NICKNAME' };
+    const input = { body: 'CHANGED-BODY', ornament: 'snow', slot: 0, nickname: 'FORGED-NICKNAME' };
     saveLetter(state, state.participants[0].id, { ...input, recipientId: state.participants[1].id, senderVisibility: 'anonymous' }, publicId, OPEN);
     expect(letter.id).not.toBe(publicId);
     expect(eventView(state, null, false, OPEN).ornaments).toEqual([]);
     saveLetter(state, state.participants[0].id, { ...input, recipientId: null }, letter.id, OPEN);
-    expect(eventView(state, null, false, OPEN).ornaments).toEqual([{ id: letter.id, ornament: 'snow', nickname: '별명0' }]);
+    expect(eventView(state, null, false, OPEN).ornaments).toEqual([{ id: letter.id, ornament: 'snow', slot: 0, nickname: '별명0' }]);
   });
 
   it('uses the same nickname on multiple public letters while retaining one draw ticket per account', () => {
@@ -129,17 +129,17 @@ describe('public ornament nickname metadata', () => {
     privateLetter(state, 0, 'named');
     const view = eventView(state, null, false, OPEN);
     expect(view.ornaments).toEqual([
-      ...publicLetters.map(letter => ({ id: letter.id, ornament: 'star', nickname: '별명0' })),
+      ...publicLetters.map((letter, slot) => ({ id: letter.id, ornament: 'star', slot, nickname: '별명0' })),
     ]);
-    expect(view.stats).toMatchObject({ letters: 3, eligible: 1 });
-    expect(eligibleTickets(state)).toEqual([{ id: state.participants[0].ticketId, realName: '실명0', nickname: '실명0', ornament: 'star' }]);
+    expect(view.stats).toMatchObject({ letters: 3, eligible: 4 });
+    expect(eligibleTickets(state)).toEqual(state.participants.map((member, index) => ({ id: member.ticketId, realName: member.realName, nickname: member.realName, ornament: index === 0 ? 'star' : 'bauble' })));
   });
 
   it('omits a label for an orphaned public letter rather than substituting the viewer nickname', () => {
     const state = memory.state!;
     const letter = write(state, 0);
     state.participants.splice(0, 1);
-    expect(eventView(state, state.participants[0].id, true, OPEN).ornaments).toEqual([{ id: letter.id, ornament: 'star' }]);
+    expect(eventView(state, state.participants[0].id, true, OPEN).ornaments).toEqual([{ id: letter.id, ornament: 'star', slot: 0 }]);
   });
 });
 
@@ -149,7 +149,7 @@ describe('ornament nickname metadata in actual API responses', () => {
     const letters = mixedLetters(state);
     if (readingOpen) reveal(state, OPEN);
     const expected = [
-      { id: letters.publicLetter.id, ornament: 'star', nickname: '별명0' },
+      { id: letters.publicLetter.id, ornament: 'star', slot: 0, nickname: '별명0' },
     ];
     for (const cookie of [undefined, attendee(0), attendee(1), attendee(2), attendee(3), operator(), combined(0), combined(1), combined(2), combined(3)]) {
       const result = await request('event', { cookie }); expect(result.status).toBe(200);
@@ -161,10 +161,7 @@ describe('ornament nickname metadata in actual API responses', () => {
       const result = await request('admin', { cookie }); expect(result.status).toBe(200);
       expect(result.data.event.ornaments).toEqual(expected);
       for (const letter of [letters.anonymous, letters.named, letters.legacy]) {
-        const entry = result.data.letters.find((entry: { id: string }) => entry.id === letter.id);
-        expect(entry.body).toBe('');
-        expect(entry).toMatchObject({ senderName: state.participants.find(member => member.id === letter.authorId)!.realName, recipientName: state.participants[1].realName });
-        for (const field of ['nickname', 'senderVisibility', 'authorId']) expect(entry).not.toHaveProperty(field);
+        expect(result.data.letters.some((entry: { id: string }) => entry.id === letter.id)).toBe(false);
       }
     }
   });
@@ -173,7 +170,7 @@ describe('ornament nickname metadata in actual API responses', () => {
     const input = { body: 'API-PUBLIC', ornament: 'bell', recipientId: null, nickname: 'FORGED-API-NICKNAME', authorId: memory.state!.participants[2].id };
     const created = await request('letters', { method: 'POST', cookie: attendee(), input });
     expect(created.status).toBe(201); const id = created.data.letter.id;
-    expect((await request('event')).data.ornaments).toEqual([{ id, ornament: 'bell', nickname: '별명0' }]);
+    expect((await request('event')).data.ornaments).toEqual([{ id, ornament: 'bell', slot: 0, nickname: '별명0' }]);
     const changed = await request(`letters/${id}`, { method: 'PATCH', cookie: attendee(), input: { ...input, recipientId: memory.state!.participants[1].id, senderVisibility: 'named', nickname: 'ANOTHER-FORGED-NICKNAME' } });
     expect(changed.status).toBe(200);
     const own = await request('letters?mode=mine', { cookie: attendee() }); expect(own.status).toBe(200);
@@ -233,7 +230,7 @@ describe('ornament nickname metadata in actual API responses', () => {
     const hidden = write(state, 2); hidden.hidden = true;
     const deleted = write(state, 3);
     expect((await request(`letters/${deleted.id}`, { method: 'DELETE', cookie: attendee(3) })).status).toBe(200);
-    expect((await request('event')).data.ornaments).toEqual([{ id: visible.id, ornament: 'star', nickname: '별명0' }]);
+    expect((await request('event')).data.ornaments).toEqual([{ id: visible.id, ornament: 'star', slot: 0, nickname: '별명0' }]);
     eraseEvent(memory.state!);
     for (const cookie of [undefined, operator()]) {
       const result = await request('event', { cookie }); expect(result.status).toBe(200);

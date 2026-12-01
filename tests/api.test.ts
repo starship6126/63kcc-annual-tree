@@ -64,11 +64,14 @@ describe('route-level disclosure and authorization', () => {
     const state = memory.state!; const legacy = write(state, 0, 1, '개인편지비밀'); delete legacy.operatorReadable; write(state, 0, null, '전체편지내용');
     expect((await request('admin')).res.status).toBe(401);
     const before = await request('admin', { cookie: cookie('admin') });
-    expect(before.data.letters.map((letter: { body: string }) => letter.body)).toEqual(['', '']);
+    expect(before.data.letters.map((letter: { body: string }) => letter.body)).toEqual(['']);
     reveal(state, CLOSE); vi.setSystemTime(CLOSE);
     const after = await request('admin', { cookie: cookie('admin') });
-    expect(after.data.letters.map((letter: { body: string }) => letter.body)).toEqual(['', '전체편지내용']);
-    expect(after.data.letters[0].recipientId).toBe('private');
+    expect(after.data.letters.map((letter: { body: string }) => letter.body)).toEqual(['전체편지내용']);
+    expect(after.data.letters[0].recipientId).toBeNull();
+    expect(JSON.stringify(after.data)).not.toContain(legacy.id);
+    const privateList = await request('admin/private/letters', { cookie: `${cookie('admin')}; kcc_private_admin=${signSession('operator', 'private-admin')}` });
+    expect(privateList.data.letters).toHaveLength(1); expect(privateList.data.letters[0]).toMatchObject({ id: legacy.id, body: '', recipientId: 'private', senderName: '실명0', recipientName: '실명1' });
     expect(after.data.participants).toEqual(state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName })));
     for (const secret of ['개인편지비밀', 'authorId', 'codeHash', state.participants[0].id]) expect(JSON.stringify(after.data)).not.toContain(secret);
   });
@@ -229,7 +232,7 @@ describe('write endpoints and safe errors', () => {
     expect(release.res.status).toBe(200);
     expect(memory.start).not.toHaveBeenCalled(); expect(release.data.expiresAt).toBeNull();
     const draw = await request('admin/draw', { method: 'POST', cookie: adminCookie });
-    expect(draw.data.draw.entrants).toHaveLength(3); expect(draw.data.draw.winners).toEqual([]);
+    expect(draw.data.draw.entrants).toHaveLength(4); expect(draw.data.draw.entrants.map((ticket: { id: string }) => ticket.id)).toEqual(state.participants.map(participant => participant.ticketId)); expect(draw.data.draw.winners).toEqual([]);
     expect(draw.data.draw.status).toBe('running');
     expect((await request('admin/draw', { method: 'POST', cookie: adminCookie })).data).toEqual(draw.data);
     vi.setSystemTime(OPEN + 30_000);

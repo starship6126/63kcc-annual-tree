@@ -9,7 +9,7 @@ describe('real names for lucky draw tickets', () => {
   it('uses the registered real name without exposing the participant nickname', () => {
     const state = fixture(); write(state, 0); write(state, 0, 1); write(state, 1);
     const tickets = eligibleTickets(state);
-    expect(tickets).toHaveLength(2);
+    expect(tickets).toHaveLength(4);
     expect(tickets[0]).toMatchObject({ id: state.participants[0].ticketId, realName: state.participants[0].realName, nickname: state.participants[0].realName });
     expect(JSON.stringify(tickets)).not.toContain(state.participants[0].nickname);
   });
