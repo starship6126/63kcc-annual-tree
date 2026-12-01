@@ -16,8 +16,35 @@
   mask-mode: alpha;
 }
 
+.moon {
+  position: absolute;
+  z-index: 0;
+  top: clamp(96px, 15vh, 180px);
+  right: clamp(32px, 12vw, 280px);
+  width: clamp(76px, 9vmin, 128px);
+  aspect-ratio: 1;
+  pointer-events: none;
+}
+
+.moon::before {
+  position: absolute;
+  inset: -15%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(241, 232, 203, .12), rgba(241, 232, 203, 0) 70%);
+  content: '';
+}
+
+.moonImage {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 .flight {
   position: absolute;
+  z-index: 1;
   top: 6vh;
   left: 0;
   width: min(clamp(150px, 16.5vw, 375px), 18vh);
@@ -43,6 +70,25 @@
 @keyframes float {
   0%, 100% { transform: translateY(-.25vh); }
   50% { transform: translateY(.25vh); }
+}
+
+/* The left sky below the title stays clear of the phone's right-hand mail menu. */
+@media (max-aspect-ratio: 4 / 5) {
+  .moon {
+    top: max(164px, 20vh);
+    right: auto;
+    left: max(16px, 5vw);
+    width: clamp(56px, 17vw, 72px);
+  }
+}
+
+@media (max-height: 500px) and (min-aspect-ratio: 4 / 5) {
+  .moon {
+    top: 12px;
+    right: auto;
+    left: 28%;
+    width: clamp(36px, 12vh, 60px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
