@@ -1,0 +1,64 @@
+.root {
+  --music-bottom: max(clamp(8px, 2vmin, 24px), env(safe-area-inset-bottom));
+  position: fixed;
+  z-index: 30;
+  bottom: var(--music-bottom);
+  left: max(clamp(8px, 2vmin, 24px), env(safe-area-inset-left));
+  color: var(--text, #f4ecde);
+  font-family: inherit;
+  font-size: 14px;
+}
+.root audio { display: none; }
+.root button { font: inherit; }
+.root svg { width: 18px; height: 18px; stroke-width: 1.5; flex-shrink: 0; }
+.root button:focus-visible, .range:focus-visible {
+  outline: 2px solid var(--gold, #e2c794);
+  outline-offset: 3px;
+}
+.trigger, .iconButton, .playButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--line-strong, rgba(244, 236, 222, .24));
+  border-radius: 8px;
+  background: rgba(8, 21, 36, .94);
+  color: var(--text-secondary, #c0c8cc);
+  cursor: pointer;
+}
+.trigger { padding: 8px 12px; }
+.trigger:hover, .iconButton:hover, .playButton:hover { color: var(--text, #f4ecde); background: #172b3e; }
+.panel {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: min(304px, calc(100vw - 32px));
+  max-height: max(0px, calc(100vh - var(--music-bottom) - 64px));
+  max-height: max(0px, calc(100dvh - var(--music-bottom) - 64px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  border: 1px solid var(--line-strong, rgba(244, 236, 222, .24));
+  border-radius: 12px;
+  background: var(--ink, #07162a);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .2);
+}
+.heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 0 12px; }
+.heading h2 { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.5; }
+.heading .iconButton { border-color: transparent; background: transparent; margin: -8px -8px -8px 0; }
+.controls { display: flex; gap: 8px; margin-bottom: 16px; }
+.playButton { flex: 1; padding: 8px 12px; }
+.iconButton { padding: 8px; }
+.volumeLabel { display: flex; justify-content: space-between; gap: 16px; line-height: 1.5; }
+.volumeLabel output { color: var(--text-secondary, #c0c8cc); font-variant-numeric: tabular-nums; }
+.range { display: block; width: 100%; height: 44px; margin: 0; accent-color: var(--gold, #e2c794); cursor: pointer; }
+.status { min-height: 36px; margin: 4px 0 0; color: var(--text-muted, #9caab7); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.root button:disabled, .range:disabled { cursor: not-allowed; opacity: .5; }
+
+@media (max-width: 640px) {
+  .trigger { width: 44px; padding: 8px; }
+  .trigger span { display: none; }
+}
+

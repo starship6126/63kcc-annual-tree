@@ -11,6 +11,7 @@ import { Modal, OrnamentIcon } from '../../components/ui';
 import { demoDraw } from '../../components/demo-draw';
 import DrawScreen from '../../components/DrawScreen';
 import StageAtmosphere from '../../components/StageAtmosphere';
+import StageMusic from '../../components/StageMusic';
 import './stage.css';
 
 const expiredEvent = (value: EventView): EventView => ({ ...value, phase: 'expired', writingOpen: false, readingOpen: false, me: null, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } });
@@ -217,8 +218,7 @@ export default function StagePage() {
 
   const expired = event?.phase === 'expired';
   const ornaments = event?.readingOpen ? letters : event?.ornaments ?? [];
-  if (drawView) return <DrawScreen draw={drawView} demo={drawView.drawnAt === 'demo'} onBack={() => setDrawView(null)} />;
-  return <main className="stage-page stage-tv">
+  return <><StageMusic />{drawView ? <DrawScreen draw={drawView} demo={drawView.drawnAt === 'demo'} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
     <StageAtmosphere />
     <div className="stage-floating-tools">
       <Link href="/" className="stage-floating-icon" aria-label="편지 트리로 돌아가기"><ArrowLeft /></Link>
@@ -263,5 +263,5 @@ export default function StagePage() {
         <div className="stage-document-navigation" aria-label="다른 편지 선택"><button className="btn btn-subtle" disabled={letterIndex <= 0} onClick={() => selectLetter(letters[letterIndex - 1]?.id ?? null)}><ArrowLeft />이전 편지</button><span>{letterIndex + 1} / {letters.length}장</span><button className="btn btn-subtle" disabled={letterIndex >= letters.length - 1} onClick={() => selectLetter(letters[letterIndex + 1]?.id ?? null)}>다음 편지<ArrowRight /></button></div>
       </div>
     </Modal> : null}
-  </main>;
+  </main>}</>;
 }
