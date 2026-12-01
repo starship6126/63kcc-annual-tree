@@ -325,7 +325,7 @@ export default function StagePage() {
     function onKeyDown(key: KeyboardEvent) {
       const target = key.target;
       if (key.ctrlKey || key.metaKey || key.altKey || (target instanceof Element && target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]'))) return;
-      if (drawView || adminLoginOpen) return;
+      if (drawView || adminLoginOpen || document.querySelector('dialog.creator-letter-modal[open]')) return;
       if (key.key.toLowerCase() === 'f') {
         if (!key.repeat) { key.preventDefault(); void fullscreen(); }
         return;
@@ -376,7 +376,7 @@ export default function StagePage() {
     </div>
     <div className="stage-workarea">
       <aside className="stage-join-panel stage-info-panel" aria-label="KCC 본부 행사 안내">
-        <div className="stage-info-copy"><div className="stage-event-brand"><div className="stage-event-kicker">63대 KCC 본부</div><h1>애뉴얼파티</h1></div>
+        <div className="stage-info-copy"><img className="stage-event-logo" src="/kcc-mark-transparent.png" alt="KCC 본부 로고" width="1202" height="1309" /><div className="stage-event-brand"><div className="stage-event-kicker">63대 KCC 본부</div><h1>애뉴얼파티</h1></div>
         <p className="stage-letter-total"><strong>{event?.stats.letters ?? 0}</strong><span>개의 장식</span></p></div>
       </aside>
 

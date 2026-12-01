@@ -26,7 +26,8 @@
 .photo-home.home-page .scene-art::before, .photo-home.home-page .scene-art::after { display: none; }
 .photo-home.home-page .scene-art img { position: absolute; top: 50%; left: 50%; width: calc(var(--home-art-height) * 16 / 9); height: var(--home-art-height); max-width: none; object-fit: fill; object-position: center; transform: translate(-50%, -50%); }
 .photo-home.home-page .scene-shade { position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, rgba(2,14,18,.38), transparent 40%), linear-gradient(0deg, rgba(2,10,14,.55), transparent 18%); pointer-events: none; }
-.photo-home.home-page .site-header { position: absolute; inset: 0 0 auto; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 20px; height: 76px; min-height: 0; padding: 12px 5%; border: 0; background: transparent; }
+.photo-home.home-page .site-header { position: absolute; inset: 0 0 auto; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 20px; height: 76px; min-height: 0; padding: 12px 5%; border: 0; background: transparent; pointer-events: none; }
+.photo-home.home-page .site-header > * { pointer-events: auto; }
 .photo-home.home-page .brand { min-width: 44px; min-height: 44px; }
 .photo-home.home-page .home-kcc-logo { display: block; width: 40px; height: 44px; object-fit: contain; background: transparent; filter: invert(1); }
 .photo-home.home-page .header-nav { display: flex; flex: 0 0 auto; align-items: center; gap: 12px; margin-left: auto; margin-right: 12px; }

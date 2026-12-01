@@ -19,12 +19,19 @@
 .moon {
   position: absolute;
   z-index: 0;
-  top: clamp(96px, 15vh, 180px);
-  right: clamp(32px, 12vw, 280px);
+  display: block;
+  top: clamp(56px, 7vh, 120px);
+  left: 32%;
   width: clamp(76px, 9vmin, 128px);
   aspect-ratio: 1;
-  pointer-events: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
 }
+.moon:focus-visible { outline: 2px solid #eee2c9; outline-offset: 2px; }
 
 .moon::before {
   position: absolute;
@@ -32,6 +39,7 @@
   border-radius: 50%;
   background: radial-gradient(circle, rgba(241, 232, 203, .12), rgba(241, 232, 203, 0) 70%);
   content: '';
+  pointer-events: none;
 }
 
 .moonImage {
@@ -40,7 +48,13 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  pointer-events: none;
 }
+
+.letterModal { width: min(94vw, 460px); }
+.letterPaper { min-width: 0; padding: clamp(16px, 4vw, 28px); }
+.letterPaper > p { margin: 16px 0 28px; font-size: clamp(20px, 4.5vw, 26px); line-height: 1.8; text-align: center; }
+.signature { max-width: 100%; font-size: 12px; line-height: 1.8; text-align: right; word-break: keep-all; overflow-wrap: anywhere; }
 
 .flight {
   position: absolute;
@@ -72,22 +86,20 @@
   50% { transform: translateY(.25vh); }
 }
 
-/* The left sky below the title stays clear of the phone's right-hand mail menu. */
+/* The phone header has a clear sky gap between its logo and account controls. */
 @media (max-aspect-ratio: 4 / 5) {
   .moon {
-    top: max(164px, 20vh);
-    right: auto;
-    left: max(16px, 5vw);
-    width: clamp(56px, 17vw, 72px);
+    top: 4px;
+    left: 24vw;
+    width: clamp(44px, 14vw, 60px);
   }
 }
 
 @media (max-height: 500px) and (min-aspect-ratio: 4 / 5) {
   .moon {
     top: 12px;
-    right: auto;
     left: 28%;
-    width: clamp(36px, 12vh, 60px);
+    width: clamp(44px, 12vh, 60px);
   }
 }
 
