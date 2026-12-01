@@ -2,60 +2,112 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Ornament, Ticket } from '../lib/types';
+import { DRAW_DURATION_MS, getDrawTimeline, prepareDraw, visibleDrawWinners, wrapDrawName } from '../lib/draw-animation';
 
-interface PinballProps {
-  entrants: Ticket[];
-  winners: Ticket[];
-  onComplete?: () => void;
-  autoStart?: boolean;
-  presentation?: boolean;
-}
-
+interface PinballProps { entrants: Ticket[]; winners: Ticket[]; onComplete?: () => void; autoStart?: boolean; presentation?: boolean }
 type Scene = 'ready' | 'running' | 'finished';
-type Ball = {
-  ticket: Ticket; x: number; y: number; vx: number; vy: number;
-  originX: number; originY: number; delay: number; radius: number;
-  winner: number; arrived: boolean; rotation: number; trail: { x: number; y: number }[];
-};
-
-const WIDTH = 720;
-const HEIGHT = 840;
-const PALETTE = ['#b95e55', '#d9b776', '#7d9e92', '#e0cec0'];
-const WINNER_X = [278, 360, 442];
+type Ball = { ticket: Ticket; index: number; seed: number; x: number; y: number; vx: number; vy: number; radius: number; rotation: number; captured: number; labelSlot: number; labelCell?: number };
+type Peg = { x: number; y: number; radius: number };
+type Label = { lines: string[]; width: number; height: number };
+type World = { width: number; height: number; ratio: number; balls: Ball[]; pegs: Peg[]; labels: Label[]; fontSize: number; fontFamily: string };
+type Rect = { x: number; y: number; width: number; height: number };
+const PALETTE = ['#c88072', '#dfbd78', '#9db8a2', '#e2d9c4'];
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 function hash(value: string) {
   let result = 2166136261;
-  for (let index = 0; index < value.length; index++) {
-    result ^= value.charCodeAt(index);
-    result = Math.imul(result, 16777619);
-  }
+  for (let index = 0; index < value.length; index++) result = Math.imul(result ^ value.charCodeAt(index), 16777619);
   return result >>> 0;
 }
-
-function unique(tickets: Ticket[]) {
-  return [...new Map(tickets.map(ticket => [ticket.id, ticket])).values()];
-}
-
-function createBalls(tickets: Ticket[], winners: Ticket[]): Ball[] {
+function createBalls(tickets: Ticket[], width: number, height: number): Ball[] {
+  const columns = Math.max(1, Math.ceil(Math.sqrt(tickets.length * width / Math.max(1, height))));
+  const rows = Math.max(1, Math.ceil(tickets.length / columns));
+  const radius = clamp(Math.sqrt(width * height / Math.max(1, tickets.length)) * .1, 10, 22);
   return tickets.map((ticket, index) => {
     const seed = hash(ticket.id);
-    const row = Math.floor(Math.sqrt(index + 1));
-    const columns = 2 * row + 1;
-    const position = index - (row * row - 1);
-    const y = tickets.length > 1 ? 174 + (index / (tickets.length - 1)) * 360 : 310;
-    const spread = (y - 110) * 0.42;
-    const x = 360 + (((seed % 997) / 997) * 2 - 1) * spread;
-    return {
-      ticket, x, y, originX: x, originY: y,
-      vx: ((seed % 113) / 113 - 0.5) * 80,
-      vy: 0, delay: 0.65 + ((seed % 103) / 103) * 1.7,
-      radius: tickets.length > 35 ? 10 : 12,
-      winner: winners.findIndex(winner => winner.id === ticket.id),
-      arrived: false, rotation: (position / columns) * Math.PI, trail: [],
-    };
+    return { ticket, index, seed, x: ((index % columns) + .5) * width / columns,
+      y: (Math.floor(index / columns) + .5) * height / rows,
+      vx: ((seed % 127) / 127 - .5) * 120, vy: -30 - (seed % 60), radius,
+      rotation: 0, captured: -1, labelSlot: index % 8 };
   });
 }
-
+function resizeWorld(world: World, width: number, height: number, context: CanvasRenderingContext2D) {
+  const previousWidth = world.width || width; const previousHeight = world.height || height;
+  world.balls.forEach(ball => { ball.x *= width / previousWidth; ball.y *= height / previousHeight; });
+  world.width = width; world.height = height;
+  const count = Math.max(1, world.balls.length);
+  const radius = clamp(Math.sqrt(width * height / count) * .1, 10, 22);
+  world.fontSize = clamp(Math.sqrt(width * height / count) * .12, 12, 18);
+  context.font = `500 ${world.fontSize}px ${world.fontFamily}`;
+  world.labels = world.balls.map(ball => {
+    ball.radius = radius;
+    const maxWidth = Math.max(world.fontSize * 4, Math.min(160, width * (width < 600 ? .24 : .13)));
+    const lines = wrapDrawName(ball.ticket.nickname, maxWidth, text => context.measureText(text).width);
+    return { lines, width: Math.min(width - 8, Math.max(...lines.map(line => context.measureText(line).width), 1) + 12), height: lines.length * (world.fontSize + 3) + 10 };
+  });
+  const rows = height > width ? 7 : 5;
+  const columns = width > 900 ? 10 : width > 500 ? 7 : 4;
+  world.pegs = Array.from({ length: rows }, (_, row) => Array.from({ length: columns }, (_, col) => ({
+    x: (col + .5 + (row % 2 ? .22 : -.22)) * width / columns,
+    y: height * .12 + row * height * .74 / Math.max(1, rows - 1), radius: clamp(radius * .32, 3, 6),
+  }))).flat();
+}
+function stepWorld(world: World, dt: number, elapsedMs: number, revealed: readonly Ticket[]) {
+  const { width, height, balls } = world;
+  const seconds = elapsedMs / 1000; const stage = getDrawTimeline(elapsedMs).stage;
+  const scale = clamp(Math.min(width, height) / 580, .6, 2.4);
+  const speed = stage === 'gathering' ? .55 : stage === 'rally' ? 1.45 : 1;
+  for (const ball of balls) {
+    const capture = revealed.findIndex(ticket => ticket.id === ball.ticket.id);
+    if (capture >= 0) ball.captured = capture;
+    if (ball.captured >= 0) {
+      const targetX = width * (.28 + ball.captured * .22); const targetY = height * .79;
+      ball.x += (targetX - ball.x) * Math.min(1, dt * 4.5);
+      ball.y += (targetY - ball.y) * Math.min(1, dt * 4.5);
+      ball.rotation *= Math.exp(-dt * 3); continue;
+    }
+    const phase = (ball.seed % 1000) / 100;
+    ball.vx += (Math.sin(seconds * 1.65 + phase) * 150 + Math.cos(seconds * .7) * 65) * scale * dt * speed;
+    ball.vy += (160 + Math.sin(seconds * 1.3 + phase) * 100) * scale * dt * speed;
+    ball.vx = clamp(ball.vx, -350 * scale, 350 * scale);
+    const verticalLimit = Math.max(420 * scale, Math.sqrt(2 * 260 * scale * speed * height * 1.15));
+    ball.vy = clamp(ball.vy, -verticalLimit, verticalLimit);
+    ball.x += ball.vx * dt; ball.y += ball.vy * dt;
+    ball.rotation += ball.vx * dt * .012;
+    const edge = ball.radius + 8;
+    if (ball.x < edge) { ball.x = edge; ball.vx = Math.abs(ball.vx) * .88 + 20 * scale; }
+    if (ball.x > width - edge) { ball.x = width - edge; ball.vx = -Math.abs(ball.vx) * .88 - 20 * scale; }
+    if (ball.y < edge) { ball.y = edge; ball.vy = Math.abs(ball.vy) * .8; }
+    if (ball.y > height - edge) {
+      ball.y = height - edge;
+      const reach = .65 + ((ball.seed + Math.floor(seconds * 7)) % 36) / 100;
+      ball.vy = -Math.sqrt(2 * 260 * scale * speed * height * reach);
+    }
+    for (const peg of world.pegs) {
+      const dx = ball.x - peg.x; const dy = ball.y - peg.y; const distance = Math.hypot(dx, dy);
+      const contact = ball.radius + peg.radius;
+      if (distance > 0 && distance < contact) {
+        const nx = dx / distance; const ny = dy / distance;
+        ball.x = peg.x + nx * contact; ball.y = peg.y + ny * contact;
+        const normalSpeed = ball.vx * nx + ball.vy * ny;
+        if (normalSpeed < 0) { ball.vx -= normalSpeed * nx * 1.85; ball.vy -= normalSpeed * ny * 1.85; }
+        ball.vx += nx * 18 * scale;
+        if (Math.abs(ball.vx) < 15) ball.vx += (ball.seed % 2 ? 1 : -1) * 30 * scale;
+      }
+    }
+  }
+  for (let left = 0; left < balls.length; left++) for (let right = left + 1; right < balls.length; right++) {
+    const a = balls[left]; const b = balls[right];
+    if (a.captured >= 0 || b.captured >= 0) continue;
+    const dx = b.x - a.x; const dy = b.y - a.y; const distance = Math.hypot(dx, dy); const contact = a.radius + b.radius;
+    if (distance > 0 && distance < contact) {
+      const nx = dx / distance; const ny = dy / distance; const overlap = (contact - distance) / 2;
+      a.x -= nx * overlap; a.y -= ny * overlap; b.x += nx * overlap; b.y += ny * overlap;
+      const relative = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+      if (relative < 0) { const impulse = -relative * .88; a.vx -= impulse * nx; a.vy -= impulse * ny; b.vx += impulse * nx; b.vy += impulse * ny; }
+    }
+  }
+}
 function drawStar(context: CanvasRenderingContext2D, radius: number) {
   context.beginPath();
   for (let point = 0; point < 10; point++) {
@@ -111,286 +163,205 @@ function drawOrnament(context: CanvasRenderingContext2D, ornament: Ornament, rad
   context.fillRect(-2, -radius - 3, 4, 3);
 }
 
-const PEGS = Array.from({ length: 9 }, (_, row) => {
-  const y = 224 + row * 48;
-  const half = (y - 100) * 0.43;
-  const count = 3 + row;
-  return Array.from({ length: count }, (_, column) => ({
-    x: 360 - half + 18 + column * (half * 2 - 36) / (count - 1), y,
-  }));
-}).flat();
-
-function drawScene(context: CanvasRenderingContext2D, balls: Ball[], elapsed: number, scene: Scene) {
-  context.clearRect(0, 0, WIDTH, HEIGHT);
-  // The branches form the playing field; the page keeps its winter-night palette.
-  const foliage = context.createLinearGradient(0, 130, 0, 680);
-  foliage.addColorStop(0, 'rgba(42,74,63,.3)');
-  foliage.addColorStop(1, 'rgba(32,61,53,.65)');
-  context.fillStyle = foliage;
-  context.beginPath();
-  context.moveTo(360, 114);
-  for (let level = 0; level < 8; level++) {
-    const y = 180 + level * 66;
-    const width = 45 + level * 34;
-    context.quadraticCurveTo(360 + width * 0.6, y - 28, 360 + width, y + 22);
-    context.quadraticCurveTo(360 + width * 0.76, y + 31, 360 + width * 0.65, y + 20);
+function overlap(a: Rect, b: Rect) { return Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)); }
+function paintWorld(context: CanvasRenderingContext2D, world: World, elapsedMs: number, motionReduced: boolean) {
+  const { width, height, balls } = world;
+  context.clearRect(0, 0, width, height);
+  const wash = context.createRadialGradient(width * .5, height * .45, 10, width * .5, height * .5, Math.max(width, height) * .7);
+  wash.addColorStop(0, 'rgba(26,58,49,.38)'); wash.addColorStop(1, 'rgba(9,24,39,0)');
+  context.fillStyle = wash; context.fillRect(0, 0, width, height);
+  context.strokeStyle = 'rgba(209,180,120,.23)'; context.lineWidth = 1;
+  context.beginPath(); context.roundRect(6, 6, Math.max(1, width - 12), Math.max(1, height - 12), 20); context.stroke();
+  for (let row = 0; row < 4; row++) {
+    const y = height * (.2 + row * .2);
+    context.beginPath(); context.moveTo(width * .06, y);
+    context.bezierCurveTo(width * .33, y + (row % 2 ? -1 : 1) * height * .1, width * .66, y + (row % 2 ? 1 : -1) * height * .1, width * .94, y);
+    context.strokeStyle = 'rgba(209,180,120,.12)'; context.stroke();
   }
-  context.lineTo(360, 690);
-  for (let level = 7; level >= 0; level--) {
-    const y = 180 + level * 66;
-    const width = 45 + level * 34;
-    context.lineTo(360 - width, y + 22);
-    context.quadraticCurveTo(360 - width * 0.68, y - 25, 360 - Math.max(0, width - 34) * 0.65, y - 46);
+  for (const peg of world.pegs) {
+    context.beginPath(); context.arc(peg.x, peg.y, peg.radius, 0, Math.PI * 2);
+    context.fillStyle = '#a48e64'; context.fill();
   }
-  context.closePath(); context.fill();
-  context.strokeStyle = 'rgba(180,192,151,.17)'; context.lineWidth = 1; context.stroke();
-
-  // Quiet, curved boughs replace the heavy machinery of a traditional pinball table.
-  for (let row = 0; row < 9; row++) {
-    const y = 215 + row * 48;
-    const spread = (y - 100) * 0.43;
-    context.beginPath(); context.moveTo(360 - spread, y);
-    context.quadraticCurveTo(360, y + 35, 360 + spread, y);
-    context.strokeStyle = 'rgba(211,189,141,.13)'; context.stroke();
-  }
-  for (const peg of PEGS) {
-    context.beginPath(); context.arc(peg.x, peg.y, 2.3, 0, Math.PI * 2);
-    context.fillStyle = '#c5ad79'; context.fill();
-  }
-
-  context.save(); context.translate(360, 96);
-  context.fillStyle = '#e0c38b'; drawStar(context, 18); context.fill();
-  context.restore();
-  context.strokeStyle = 'rgba(218,194,146,.5)'; context.lineWidth = 1.3;
-  context.beginPath(); context.moveTo(154, 708); context.quadraticCurveTo(180, 758, 230, 766);
-  context.moveTo(566, 708); context.quadraticCurveTo(540, 758, 490, 766); context.stroke();
-  WINNER_X.forEach(x => {
-    context.beginPath(); context.ellipse(x, 777, 31, 8, 0, 0, Math.PI * 2);
-    context.fillStyle = 'rgba(206,178,117,.1)'; context.fill();
-    context.strokeStyle = 'rgba(218,194,146,.45)'; context.stroke();
-  });
-
-  balls.forEach((ball, index) => {
-    const finishedLoser = ball.arrived && ball.winner < 0;
-    if (finishedLoser) return;
-    const opacity = ball.arrived && ball.winner >= 0 ? 1 : scene === 'finished' && ball.winner < 0 ? 0 : 1;
-    context.save(); context.globalAlpha = opacity;
-    context.translate(ball.x, ball.y);
-    context.rotate(ball.rotation);
-    if (scene === 'ready') {
-      context.strokeStyle = 'rgba(218,194,146,.3)'; context.lineWidth = 0.8;
-      context.beginPath(); context.moveTo(0, -ball.radius - 3); context.lineTo(0, -ball.radius - 15); context.stroke();
+  for (const ball of balls) {
+    context.save(); context.translate(ball.x, ball.y); context.rotate(motionReduced ? 0 : ball.rotation);
+    if (ball.captured >= 0) {
+      context.beginPath(); context.arc(0, 0, ball.radius + 7, 0, Math.PI * 2);
+      context.fillStyle = 'rgba(223,189,120,.16)'; context.fill(); context.strokeStyle = '#e2c88b'; context.lineWidth = 1.5; context.stroke();
     }
-    drawOrnament(context, ball.ticket.ornament, ball.radius, PALETTE[index % PALETTE.length]);
-    context.restore();
-  });
-}
-
-function stepBall(ball: Ball, dt: number, elapsed: number) {
-  if (elapsed < ball.delay || ball.arrived) return;
-  const accelerated = elapsed > 7.3;
-  ball.vy += (accelerated ? 440 : 215) * dt;
-  ball.vx *= Math.exp(-0.12 * dt);
-  ball.x += ball.vx * dt;
-  ball.y += ball.vy * dt;
-  ball.rotation += ball.vx * dt * 0.012;
-  if (ball.y < 680 && !accelerated) {
-    for (const peg of PEGS) {
-      const dx = ball.x - peg.x;
-      const dy = ball.y - peg.y;
-      const distance = Math.hypot(dx, dy);
-      const collisionDistance = ball.radius + 3.2;
-      if (distance < collisionDistance && distance > 0) {
-        const nx = dx / distance; const ny = dy / distance;
-        ball.x = peg.x + nx * collisionDistance;
-        ball.y = peg.y + ny * collisionDistance;
-        const velocity = ball.vx * nx + ball.vy * ny;
-        if (velocity < 0) {
-          ball.vx -= 1.63 * velocity * nx;
-          ball.vy -= 1.63 * velocity * ny;
-          if (Math.abs(ball.vx) < 8) ball.vx += (hash(ball.ticket.id) % 2 ? 1 : -1) * 20;
-        }
+    drawOrnament(context, ball.ticket.ornament, ball.radius, PALETTE[ball.index % PALETTE.length]); context.restore();
+  }
+  const placed: Rect[] = [];
+  context.font = `500 ${world.fontSize}px ${world.fontFamily}`; context.textAlign = 'left'; context.textBaseline = 'top';
+  const gap = Math.max(4, world.fontSize * .3);
+  const cellWidth = Math.max(...world.labels.map(label => label.width), 1) + gap;
+  const cellHeight = Math.max(...world.labels.map(label => label.height), 1) + gap;
+  const columns = Math.max(1, Math.floor((width - 8) / cellWidth));
+  const rows = Math.max(1, Math.floor((height - 8) / cellHeight));
+  const grid = Array.from({ length: columns * rows }, (_, index) => ({
+    x: 4 + (index % columns + .5) * (width - 8) / columns,
+    y: 4 + (Math.floor(index / columns) + .5) * (height - 8) / rows,
+  }));
+  // Prefer an upright label beside its moving ornament. Dense clusters may use clear space elsewhere.
+  for (const ball of balls) {
+    const label = world.labels[ball.index]; if (!label) continue;
+    let best: Rect = { x: 0, y: 0, width: label.width, height: label.height }; let score = Infinity; let bestSlot = ball.labelSlot;
+    const candidateScore = (candidate: Rect) => placed.reduce((total, rect) => total + overlap(candidate, rect) * 16, 0) + Math.hypot(candidate.x + label.width / 2 - ball.x, candidate.y + label.height / 2 - ball.y) * .25;
+    for (let option = 0; option < 24; option++) {
+      const slot = (option + ball.labelSlot) % 8; const ring = Math.floor(option / 8) + 1; const angle = slot * Math.PI / 4;
+      const distance = ball.radius + 7 + ring * (Math.max(label.width, label.height) * .3);
+      const candidate = { x: clamp(ball.x + Math.cos(angle) * distance - label.width / 2, 4, Math.max(4, width - label.width - 4)), y: clamp(ball.y + Math.sin(angle) * distance - label.height / 2, 4, Math.max(4, height - label.height - 4)), width: label.width, height: label.height };
+      const nextScore = candidateScore(candidate) + (slot === ball.labelSlot ? 0 : 3);
+      if (nextScore < score) { score = nextScore; best = candidate; bestSlot = slot; }
+    }
+    if (placed.some(rect => overlap(best, rect) > 1)) {
+      for (const cell of grid) {
+        const candidate = { x: cell.x - label.width / 2, y: cell.y - label.height / 2, width: label.width, height: label.height };
+        const nextScore = candidateScore(candidate);
+        if (nextScore < score) { score = nextScore; best = candidate; }
       }
     }
-    const half = Math.max(43, (ball.y - 100) * 0.44);
-    if (ball.x < 360 - half + ball.radius) {
-      ball.x = 360 - half + ball.radius; ball.vx = Math.abs(ball.vx) * 0.74 + 10;
-    }
-    if (ball.x > 360 + half - ball.radius) {
-      ball.x = 360 + half - ball.radius; ball.vx = -Math.abs(ball.vx) * 0.74 - 10;
-    }
+    ball.labelSlot = bestSlot; placed.push(best);
   }
-  if (ball.y > 675) {
-    // The server has already selected the outcome. The final branch carries it to its reveal cup.
-    const targetX = ball.winner >= 0 ? WINNER_X[ball.winner] ?? 360 : ball.originX < 360 ? 75 : 645;
-    ball.x += (targetX - ball.x) * Math.min(1, dt * 5.5);
-    ball.vx *= Math.exp(-5 * dt);
-    if (ball.y > 766 && ball.winner >= 0) {
-      ball.y = 766; ball.x = targetX; ball.arrived = true;
-    } else if (ball.y > 815) ball.arrived = true;
+  const stillOverlapping = placed.some((rect, index) => placed.slice(0, index).some(other => overlap(rect, other) > 1));
+  if (stillOverlapping && grid.length >= balls.length) {
+    const available = new Set(grid.map((_, index) => index));
+    balls.forEach(ball => {
+      const label = world.labels[ball.index]; let selected = -1; let nearest = Infinity;
+      for (const index of available) {
+        const cell = grid[index];
+        const distance = Math.hypot(cell.x - ball.x, cell.y - ball.y) - (ball.labelCell === index ? 50 : 0);
+        if (distance < nearest) { nearest = distance; selected = index; }
+      }
+      if (selected < 0) return;
+      available.delete(selected); ball.labelCell = selected;
+      placed[ball.index] = { x: grid[selected].x - label.width / 2, y: grid[selected].y - label.height / 2, width: label.width, height: label.height };
+    });
   }
-  ball.trail.push({ x: ball.x, y: ball.y });
-  if (ball.trail.length > 6) ball.trail.shift();
+  // Leaders stay behind every backplate, so another participant's connector never crosses a name.
+  balls.forEach(ball => {
+    const rect = placed[ball.index]; if (!rect) return;
+    context.strokeStyle = `${PALETTE[ball.index % PALETTE.length]}70`; context.lineWidth = .8;
+    context.beginPath(); context.moveTo(ball.x, ball.y); context.lineTo(rect.x + rect.width / 2, rect.y + rect.height / 2); context.stroke();
+  });
+  balls.forEach(ball => {
+    const label = world.labels[ball.index]; const rect = placed[ball.index]; if (!label || !rect) return;
+    const color = PALETTE[ball.index % PALETTE.length];
+    context.beginPath(); context.roundRect(rect.x, rect.y, rect.width, rect.height, 5);
+    context.fillStyle = 'rgba(5,20,30,.94)'; context.fill(); context.strokeStyle = `${color}aa`; context.lineWidth = .8; context.stroke();
+    context.fillStyle = '#f4eddf';
+    label.lines.forEach((line, index) => context.fillText(line, rect.x + 6, rect.y + 5 + index * (world.fontSize + 3)));
+  });
 }
 
 export default function Pinball({ entrants, winners, onComplete, autoStart = false, presentation = false }: PinballProps) {
   const signature = JSON.stringify([entrants, winners]);
-  const snapshots = useMemo(() => {
-    const entrantsOnce = unique(entrants);
-    const ids = new Set(entrantsOnce.map(ticket => ticket.id));
-    return { entrants: entrantsOnce, winners: unique(winners).filter(ticket => ids.has(ticket.id)).slice(0, 3) };
-    // A parent refresh with equivalent data must not restart the animation.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature]);
-  const [scene, setScene] = useState<Scene>('ready');
+  // Equal polling responses retain the same snapshot; a started draw keeps its original outcome.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const snapshots = useMemo(() => prepareDraw(entrants, winners), [signature]);
+  const [scene, setScene] = useState<Scene>('ready'); const [elapsedMs, setElapsedMs] = useState(0);
   const [reducedMotion, setReducedMotion] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const completionRef = useRef(onComplete);
-  const completedRef = useRef(false);
-  const startedRef = useRef(false);
-  const activeSnapshot = useRef(snapshots);
-  completionRef.current = onComplete;
-
+  const fieldRef = useRef<HTMLDivElement>(null); const canvasRef = useRef<HTMLCanvasElement>(null);
+  const completionRef = useRef(onComplete); completionRef.current = onComplete;
+  const startedRef = useRef(false); const completedRef = useRef(false); const startTimeRef = useRef<number | null>(null);
+  const activeSnapshot = useRef(snapshots); const motionRef = useRef(false); const wakeRef = useRef<(() => void) | null>(null);
   const finish = useCallback(() => {
-    setScene('finished');
-    if (!completedRef.current) {
-      completedRef.current = true;
-      completionRef.current?.();
-    }
+    if (completedRef.current) return;
+    completedRef.current = true; setElapsedMs(DRAW_DURATION_MS); setScene('finished'); completionRef.current?.();
   }, []);
-
   const start = useCallback(() => {
-    if (startedRef.current || snapshots.entrants.length === 0 || snapshots.winners.length === 0) return;
-    activeSnapshot.current = snapshots;
-    startedRef.current = true;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) finish();
-    else setScene('running');
-  }, [finish, snapshots]);
-
+    if (startedRef.current || !snapshots.entrants.length || !snapshots.winners.length) return;
+    activeSnapshot.current = snapshots; startedRef.current = true; startTimeRef.current = performance.now();
+    setScene('running'); wakeRef.current?.();
+  }, [snapshots]);
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setReducedMotion(media.matches);
-    const update = () => setReducedMotion(media.matches);
-    media.addEventListener('change', update);
+    const update = () => { motionRef.current = media.matches; setReducedMotion(media.matches); wakeRef.current?.(); };
+    update(); media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
-
+  const displayedSnapshot = startedRef.current ? activeSnapshot.current : snapshots;
+  useEffect(() => {
+    const canvas = canvasRef.current; const field = fieldRef.current; const context = canvas?.getContext('2d');
+    if (!canvas || !field || !context) return;
+    let frame = 0; let previous = performance.now(); let previousTick = -1; let stopped = false;
+    const rect = field.getBoundingClientRect();
+    const world: World = { width: Math.max(1, rect.width), height: Math.max(1, rect.height), ratio: 1,
+      balls: createBalls(displayedSnapshot.entrants, Math.max(1, rect.width), Math.max(1, rect.height)), pegs: [], labels: [], fontSize: 12, fontFamily: getComputedStyle(canvas).fontFamily || 'system-ui, sans-serif' };
+    function resize() {
+      const measured = field!.getBoundingClientRect(); if (measured.width < 1 || measured.height < 1) return;
+      world.ratio = Math.min(window.devicePixelRatio || 1, 3);
+      canvas!.width = Math.round(measured.width * world.ratio); canvas!.height = Math.round(measured.height * world.ratio);
+      context!.setTransform(world.ratio, 0, 0, world.ratio, 0, 0);
+      resizeWorld(world, measured.width, measured.height, context!); wake();
+    }
+    function animate(time: number) {
+      frame = 0; if (stopped) return;
+      const elapsed = startTimeRef.current === null ? 0 : Math.min(DRAW_DURATION_MS, Math.max(0, time - startTimeRef.current));
+      const timeline = getDrawTimeline(elapsed); const dt = Math.min(.034, Math.max(0, (time - previous) / 1000)); previous = time;
+      const revealed = visibleDrawWinners(displayedSnapshot.winners, elapsed);
+      if (startedRef.current && !completedRef.current && !motionRef.current) {
+        for (let step = 0; step < 2; step++) stepWorld(world, dt / 2, elapsed, revealed);
+      } else if (motionRef.current) {
+        // Reduced motion keeps the same suspense and disclosure times, with a static labeled field.
+        world.balls.forEach(ball => { ball.captured = revealed.findIndex(ticket => ticket.id === ball.ticket.id); });
+      }
+      paintWorld(context!, world, elapsed, motionRef.current);
+      const tick = Math.floor(elapsed / 100);
+      if (startedRef.current && tick !== previousTick) { previousTick = tick; setElapsedMs(elapsed); }
+      if (timeline.complete && startedRef.current) { finish(); return; }
+      if (startedRef.current && !completedRef.current) frame = requestAnimationFrame(animate);
+    }
+    function wake() { if (!stopped && !frame) { previous = performance.now(); frame = requestAnimationFrame(animate); } }
+    wakeRef.current = wake;
+    resize(); const observer = new ResizeObserver(resize); observer.observe(field);
+    window.addEventListener('resize', resize);
+    return () => { stopped = true; cancelAnimationFrame(frame); observer.disconnect(); window.removeEventListener('resize', resize); if (wakeRef.current === wake) wakeRef.current = null; };
+  }, [displayedSnapshot, finish]);
   useEffect(() => { if (autoStart) start(); }, [autoStart, start]);
 
-  const displayedSnapshot = scene === 'ready' ? snapshots : activeSnapshot.current;
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const context = canvas?.getContext('2d');
-    if (!canvas || !context) return;
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = WIDTH * ratio; canvas.height = HEIGHT * ratio;
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    const balls = createBalls(displayedSnapshot.entrants, displayedSnapshot.winners);
-    if (scene === 'finished') {
-      balls.forEach(ball => {
-        if (ball.winner >= 0) { ball.x = WINNER_X[ball.winner]; ball.y = 766; }
-        ball.arrived = true;
-      });
-      drawScene(context, balls, 12, scene); return;
-    }
-    if (scene === 'ready') { drawScene(context, balls, 0, scene); return; }
-    let frame = 0; let startTime: number | null = null; let previous = 0; let lastSecond = -1;
-    const animate = (time: number) => {
-      if (startTime === null) { startTime = time; previous = time; }
-      const seconds = (time - startTime) / 1000;
-      const dt = Math.min((time - previous) / 1000, 0.035);
-      previous = time;
-      // Substeps keep peg collisions stable on mobile screens and slower projectors.
-      for (let substep = 0; substep < 3; substep++) balls.forEach(ball => stepBall(ball, dt / 3, seconds));
-      drawScene(context, balls, seconds, scene);
-      const second = Math.floor(seconds);
-      if (second !== lastSecond) { lastSecond = second; setElapsed(second); }
-      if (seconds >= 11.5) { finish(); return; }
-      frame = window.requestAnimationFrame(animate);
-    };
-    frame = window.requestAnimationFrame(animate);
-    return () => window.cancelAnimationFrame(frame);
-  }, [scene, finish, displayedSnapshot]);
-
-  const results = startedRef.current ? activeSnapshot.current.winners : snapshots.winners;
-  const count = startedRef.current ? activeSnapshot.current.entrants.length : snapshots.entrants.length;
-  const invalid = count === 0 || results.length === 0;
-
+  const timeline = getDrawTimeline(elapsedMs); const results = visibleDrawWinners(displayedSnapshot.winners, elapsedMs);
+  const count = displayedSnapshot.entrants.length; const invalid = !count || !displayedSnapshot.winners.length;
+  const status = timeline.stage === 'gathering' ? '내 닉네임 장식을 찾아보세요' : timeline.stage === 'mixing' ? '장식들이 행운을 모으고 있어요' : timeline.stage === 'rally' ? '조금만 더! 행운이 가까워졌어요' : timeline.stage === 'revealing' ? '오늘의 행운이 도착하고 있어요' : '당첨을 축하해요';
   return (
-    <section className="kcc-pinball" data-scene={scene} data-presentation={presentation ? 'true' : undefined} aria-label="트리 장식 럭키드로우">
+    <section className="kcc-pinball" data-scene={scene} data-presentation={presentation ? 'true' : undefined} aria-label="닉네임 장식 럭키드로우">
       <div className="kcc-pinball-layout">
-      <p className="kcc-pinball-meta"><span>참여 {count}명</span><span>1인 1개</span><span>2등 3명</span></p>
-      <div className="kcc-pinball-field">
-        <canvas ref={canvasRef} aria-label={`${count}명의 참여자를 장식 하나씩으로 표현한 트리 핀볼. ${scene === 'finished' ? '추첨 결과는 아래에 표시됩니다.' : '서버에 저장된 추첨 결과를 애니메이션으로 보여줍니다.'}`} role="img" />
+        <p className="kcc-pinball-meta"><span>{count}명 참여</span><span>1인 1개</span><span>2등 3명</span></p>
+        <div className="kcc-pinball-field" ref={fieldRef}>
+          <canvas ref={canvasRef} role="img" aria-label={`${count}명의 닉네임이 각 장식 옆에 표시된 추첨 경기장. 동작을 줄인 화면에서도 공개 시간은 같아요.`} />
+        </div>
+        <div className="kcc-pinball-outcome" tabIndex={presentation ? 0 : undefined} role="region" aria-label="추첨 진행과 결과">
+          {scene === 'ready' ? <div className="kcc-pinball-start"><p>내 닉네임 장식을 찾아보세요</p><button type="button" onClick={start} disabled={invalid}>{invalid ? '참여자를 기다리고 있어요' : '추첨 시작하기'}<span aria-hidden="true">↘</span></button><span>장식이 모여 세 사람의 행운을 전해요</span></div> : <>
+            <div className="kcc-pinball-progress"><p>{status}</p><output aria-label="추첨 남은 시간">{timeline.remainingSeconds}<small>초</small></output><span>{reducedMotion ? '동작을 줄인 화면' : '장식마다 닉네임을 확인해보세요'}</span><div className="kcc-pinball-progress-track" aria-hidden="true"><i style={{ width: `${Math.min(100, elapsedMs / DRAW_DURATION_MS * 100)}%` }} /></div></div>
+            {results.length > 0 && <div className="kcc-pinball-winners" aria-label="공개된 2등 당첨자">{results.map(ticket => <div className="kcc-pinball-winner" key={ticket.id}><span className="kcc-pinball-place">2등</span><strong>{ticket.nickname}</strong></div>)}</div>}
+          </>}
+          <details className="kcc-pinball-roster"><summary>참여 닉네임 {count}명 보기</summary><ul>{displayedSnapshot.entrants.map(ticket => <li key={ticket.id}>{ticket.nickname}</li>)}</ul></details>
+        </div>
       </div>
-      <div className="kcc-pinball-outcome" tabIndex={presentation ? 0 : undefined} role={presentation ? 'region' : undefined} aria-label={presentation ? '추첨 진행과 결과' : undefined}>
-        {scene === 'ready' && <div className="kcc-pinball-start">
-          <button type="button" onClick={start} disabled={invalid}>{invalid ? '참여자를 기다리고 있어요' : reducedMotion ? '당첨자 확인하기' : '행운의 장식 떨어뜨리기'}<span aria-hidden="true">↘</span></button>
-          <p>편지를 여러 장 써도 추첨 기회는 같아요</p>
-        </div>}
-        {scene === 'running' && <p className="kcc-pinball-running" aria-hidden="true">{elapsed < 3 ? '트리의 장식이 깨어나고 있어요' : elapsed < 8 ? '오늘의 행운은 누구에게 닿을까요' : '세 개의 행운이 도착하고 있어요'}</p>}
-        {scene === 'finished' && <div className="kcc-pinball-winners" aria-label="2등 당첨자">
-          {results.map(ticket => <div className="kcc-pinball-winner" key={ticket.id}>
-            <span className="kcc-pinball-place">2등</span><strong>{ticket.nickname}</strong>
-          </div>)}
-        </div>}
-      </div>
-      </div>
-      <div className="kcc-pinball-live" role="status" aria-live="polite">
-        {scene === 'running' ? '참여자마다 장식 하나가 트리 아래로 내려오고 있습니다.' : scene === 'finished' ? `당첨을 축하합니다. ${results.map(ticket => ticket.nickname).join(', ')}` : ''}
-      </div>
+      <div className="kcc-pinball-live" role="status" aria-live="polite">{scene === 'ready' ? '' : `${status}.${results.length ? ` 공개된 당첨자 ${results.map(ticket => ticket.nickname).join(', ')}` : ''}`}</div>
       <style>{`
-        .kcc-pinball {width:100%;max-width:660px;margin:0 auto;color:#eee6d7;font-family:inherit;position:relative;isolation:isolate}
-        .kcc-pinball * {box-sizing:border-box}
-        .kcc-pinball-layout {display:contents}
-        .kcc-pinball-meta {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:0;margin:0;padding:0 0 4px;font-size:12px;font-weight:400;line-height:1.6;color:#b8b9ae;font-variant-numeric:tabular-nums;letter-spacing:0}
-        .kcc-pinball-meta>span+span:before {content:'·';padding:0 12px;color:#7e8c86}
-        .kcc-pinball-field {position:relative;margin:0 auto;width:100%;height:clamp(240px,44svh,416px);display:flex;align-items:center;justify-content:center}
-        .kcc-pinball-field canvas {display:block;width:auto;height:100%;max-width:100%;object-fit:contain;aspect-ratio:720/840}
-        .kcc-pinball-outcome {min-height:100px;border-top:1px solid #bfa87836;padding:16px 0 0;display:flex;align-items:flex-start;justify-content:center}
-        .kcc-pinball-start {text-align:center;width:100%}
-        .kcc-pinball-start button {display:inline-flex;align-items:center;justify-content:center;gap:20px;min-height:44px;max-width:100%;border:1px solid #ccb37f;border-radius:8px;background:#d5bc8c;color:#162b29;padding:12px 20px;font-family:inherit;font-size:14px;line-height:1.4;font-weight:600;cursor:pointer;transition:background .18s cubic-bezier(.22,1,.36,1)}
-        .kcc-pinball-start button:hover {background:#e3cd9f}
-        .kcc-pinball-start button:focus-visible {outline:2px solid #f4e9cc;outline-offset:4px}
-        .kcc-pinball-start button:disabled {opacity:.55;cursor:default}
-        .kcc-pinball-start p {font-size:12px;color:#a8b1a7;margin:8px 0 0;line-height:1.6}
-        .kcc-pinball-running {align-self:center;margin:0 0 16px;text-align:center;color:#c9c4b5;font-size:14px;line-height:1.6}
-        .kcc-pinball-live {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-        .kcc-pinball-winners {display:grid;width:100%;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding:0 0 12px}
-        .kcc-pinball-winner {display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;min-width:0;padding:0 4px}
-        .kcc-pinball-place {font-size:12px;font-weight:400;color:#bda77e;line-height:1.6;letter-spacing:0}
-        .kcc-pinball-winner strong {display:block;max-width:100%;overflow-wrap:anywhere;word-break:keep-all;font-size:18px;font-weight:500;letter-spacing:-.02em;color:#f1e7d1;line-height:1.4}
-        @media(max-width:480px){.kcc-pinball-meta>span+span:before{padding:0 8px}.kcc-pinball-winners{gap:8px}.kcc-pinball-start button{padding:12px 16px;gap:16px}}
-        .kcc-pinball[data-presentation='true'] {container-name:kcc-draw;container-type:size;display:flex;flex-direction:column;flex:1;align-self:stretch;width:100%;height:100%;max-width:none;max-height:100%;min-width:0;min-height:0}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-layout {display:grid;flex:1;width:100%;height:100%;min-width:0;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) minmax(0,28%);gap:12px;gap:clamp(8px,min(2cqw,2cqh),24px)}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-meta {grid-column:1;grid-row:1;margin:0;padding:0;font-size:14px;font-size:clamp(14px,min(2cqw,3cqh),28px);line-height:1.5}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-meta>span+span:before {padding:0 12px;padding:0 clamp(8px,min(2cqw,2cqh),32px)}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-field {grid-column:1;grid-row:2;align-self:stretch;min-width:0;min-height:0;height:100%;max-height:100%;max-width:none;margin:0}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-field canvas {width:auto;height:100%;max-width:100%;max-height:100%;object-fit:contain}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-outcome {grid-column:1;grid-row:3;align-self:stretch;align-items:flex-start;width:100%;min-width:0;min-height:0;max-height:100%;padding:12px 0 0;padding-top:clamp(8px,2cqh,24px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#8d805f #142b30;border-top:1px solid #bfa87836;border-left:0}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-start {width:100%;margin-block:auto;text-align:center}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-start button {min-height:44px;font-size:16px;font-size:clamp(16px,min(2.6cqw,4cqh),32px);padding:12px 20px;padding:clamp(12px,2cqh,20px) clamp(16px,2cqw,32px);gap:16px}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-start p {font-size:14px;font-size:clamp(14px,min(2cqw,3cqh),24px);line-height:1.6;margin-top:8px}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-running {width:100%;align-self:flex-start;margin:0;margin-block:auto;text-align:center;font-size:20px;font-size:clamp(20px,min(3cqw,4cqh),44px);line-height:1.5;word-break:keep-all;overflow-wrap:anywhere}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-winners {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-self:stretch;align-items:center;gap:12px;gap:clamp(8px,min(2cqw,2cqh),32px);min-width:0;min-height:0;padding:0 0 8px}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-winner {min-width:0;align-items:center;gap:4px;gap:clamp(4px,1cqh,16px);padding:0;text-align:center}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-place {font-size:14px;font-size:clamp(14px,min(2cqw,3cqh),28px);line-height:1.4}
-        .kcc-pinball[data-presentation='true'] .kcc-pinball-winner strong {font-size:20px;font-size:clamp(20px,min(3.8cqw,5cqh),64px);line-height:1.25;letter-spacing:-.02em;overflow-wrap:anywhere;word-break:keep-all}
-        @container kcc-draw (min-aspect-ratio:5/4){
-          .kcc-pinball[data-presentation='true'] .kcc-pinball-layout {grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);column-gap:clamp(16px,min(3cqw,5cqh),64px)}
-          .kcc-pinball[data-presentation='true'] .kcc-pinball-meta {grid-column:1/-1;grid-row:1;justify-content:flex-start}
-          .kcc-pinball[data-presentation='true'] .kcc-pinball-field {grid-column:1;grid-row:2}
-          .kcc-pinball[data-presentation='true'] .kcc-pinball-outcome {grid-column:2;grid-row:2;align-items:flex-start;padding:0 0 0 16px;padding-left:clamp(16px,min(3cqw,5cqh),64px);border-top:0;border-left:1px solid #bfa87836}
-          .kcc-pinball[data-presentation='true'] .kcc-pinball-start {text-align:left}
-          .kcc-pinball[data-presentation='true'] .kcc-pinball-start button {width:100%;justify-content:space-between}
-          .kcc-pinball[data-presentation='true'] .kcc-pinball-running {text-align:left}
-          .kcc-pinball[data-presentation='true'] .kcc-pinball-winners {display:flex;flex-direction:column;justify-content:space-evenly;align-items:stretch;gap:12px;gap:clamp(8px,2cqh,32px);height:100%;padding:0}
-          .kcc-pinball[data-presentation='true'] .kcc-pinball-winner {align-items:flex-start;flex:0 0 auto;text-align:left}
-          .kcc-pinball[data-presentation='true'] .kcc-pinball-winner strong {font-size:20px;font-size:clamp(20px,min(3.8cqw,4.5cqh),64px)}
-        }
-        @media(prefers-reduced-motion:reduce){.kcc-pinball-start button{transition:none}}
+        .kcc-pinball{width:100%;max-width:900px;margin:0 auto;color:#eee6d7;font-family:inherit;position:relative;min-width:0}
+        .kcc-pinball *{box-sizing:border-box}.kcc-pinball-layout{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 360px auto;gap:12px}
+        .kcc-pinball-meta{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;margin:0;padding:0;font-size:12px;line-height:1.5;color:#bdc2b7;font-variant-numeric:tabular-nums}
+        .kcc-pinball-meta>span+span:before{content:'·';padding:0 12px;color:#7e8c86}
+        .kcc-pinball-field{position:relative;width:100%;height:100%;min-height:0;min-width:0;overflow:hidden}
+        .kcc-pinball-field canvas{display:block;width:100%;height:100%;font-family:inherit}
+        .kcc-pinball-outcome{border-top:1px solid #bfa87836;padding:16px 0 0;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;display:flex;flex-direction:column;gap:16px}
+        .kcc-pinball-start{text-align:center}.kcc-pinball-start p{font-size:18px;line-height:1.5;margin:0 0 16px}.kcc-pinball-start>span{display:block;font-size:12px;line-height:1.6;color:#a8b1a7;margin-top:12px}
+        .kcc-pinball-start button{display:inline-flex;align-items:center;justify-content:space-between;gap:20px;min-height:44px;max-width:100%;border:1px solid #ccb37f;border-radius:8px;background:#d5bc8c;color:#162b29;padding:12px 20px;font-family:inherit;font-size:16px;font-weight:600;cursor:pointer}
+        .kcc-pinball-start button:hover{background:#e3cd9f}.kcc-pinball-start button:focus-visible,.kcc-pinball-roster summary:focus-visible{outline:2px solid #f4e9cc;outline-offset:4px}.kcc-pinball-start button:disabled{opacity:.55;cursor:default}
+        .kcc-pinball-progress{text-align:center}.kcc-pinball-progress>p{margin:0 0 8px;font-size:16px;line-height:1.5;word-break:keep-all}.kcc-pinball-progress output{display:block;font-size:44px;font-weight:500;line-height:1.2;color:#ead6ac;font-variant-numeric:tabular-nums}.kcc-pinball-progress output small{font-size:14px;margin-left:6px;font-weight:400}.kcc-pinball-progress>span{display:block;margin-top:8px;font-size:12px;line-height:1.5;color:#aab7ad}.kcc-pinball-progress-track{height:2px;width:100%;background:#c8b58524;margin-top:16px}.kcc-pinball-progress-track i{display:block;height:100%;background:#d4b77d}
+        .kcc-pinball-winners{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.kcc-pinball-winner{min-width:0;padding:0 4px;text-align:center}.kcc-pinball-place{display:block;font-size:12px;color:#bda77e;line-height:1.5;margin-bottom:4px}.kcc-pinball-winner strong{display:block;overflow-wrap:anywhere;word-break:keep-all;font-size:20px;font-weight:500;line-height:1.3;color:#f1e7d1}
+        .kcc-pinball-roster{font-size:12px;line-height:1.6;color:#b8c1b7;margin-top:auto}.kcc-pinball-roster summary{min-height:44px;display:flex;align-items:center;cursor:pointer;list-style:inside}.kcc-pinball-roster ul{padding:0;margin:8px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;list-style:none}.kcc-pinball-roster li{overflow-wrap:anywhere;color:#e1e5d9}
+        .kcc-pinball-live{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+        .kcc-pinball[data-presentation='true']{container-name:kcc-draw;container-type:size;display:flex;flex:1;align-self:stretch;width:100%;height:100%;max-width:none;max-height:100%;min-width:0;min-height:0}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-layout{flex:1;width:100%;height:100%;min-width:0;min-height:0;grid-template-rows:auto minmax(0,1fr) minmax(0,25%);gap:clamp(8px,min(1.5cqw,1.5cqh),20px)}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-meta{font-size:clamp(12px,min(1.5cqw,2.6cqh),22px);grid-column:1;grid-row:1}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-field{grid-column:1;grid-row:2}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-outcome{grid-column:1;grid-row:3;padding:clamp(8px,1.5cqh,20px) 0 0;gap:clamp(8px,2cqh,24px)}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-progress{display:grid;grid-template-columns:1fr auto;column-gap:12px;align-items:center;text-align:left}.kcc-pinball[data-presentation='true'] .kcc-pinball-progress>p{font-size:clamp(14px,min(2cqw,3cqh),28px);margin:0}.kcc-pinball[data-presentation='true'] .kcc-pinball-progress output{font-size:clamp(28px,min(5cqw,8cqh),64px);grid-column:2;grid-row:1/3}.kcc-pinball[data-presentation='true'] .kcc-pinball-progress>span{font-size:clamp(12px,min(1.6cqw,2.5cqh),20px);margin:4px 0 0}.kcc-pinball[data-presentation='true'] .kcc-pinball-progress-track{grid-column:1/-1;margin-top:12px}
+        .kcc-pinball[data-presentation='true'] .kcc-pinball-winner strong{font-size:clamp(20px,min(3.2cqw,4.5cqh),52px)}.kcc-pinball[data-presentation='true'] .kcc-pinball-place{font-size:clamp(12px,min(1.5cqw,2.5cqh),24px)}.kcc-pinball[data-presentation='true'] .kcc-pinball-roster{font-size:clamp(12px,min(1.4cqw,2.3cqh),20px)}
+        .kcc-pinball[data-scene='finished'] .kcc-pinball-progress output,.kcc-pinball[data-scene='finished'] .kcc-pinball-progress>span,.kcc-pinball[data-scene='finished'] .kcc-pinball-progress-track{display:none}
+        @container kcc-draw (min-aspect-ratio:5/4){.kcc-pinball[data-presentation='true'] .kcc-pinball-layout{grid-template-columns:minmax(0,3.2fr) minmax(200px,1fr);grid-template-rows:auto minmax(0,1fr);column-gap:clamp(16px,min(2.2cqw,4cqh),56px)}.kcc-pinball[data-presentation='true'] .kcc-pinball-meta{grid-column:1/-1;justify-content:flex-start}.kcc-pinball[data-presentation='true'] .kcc-pinball-outcome{grid-column:2;grid-row:2;border-top:0;border-left:1px solid #bfa87836;padding:0 0 0 clamp(12px,min(2cqw,3cqh),40px)}.kcc-pinball[data-presentation='true'] .kcc-pinball-progress{display:block}.kcc-pinball[data-presentation='true'] .kcc-pinball-progress>p{margin-bottom:12px}.kcc-pinball[data-presentation='true'] .kcc-pinball-progress output{font-size:clamp(36px,min(6cqw,9cqh),88px)}.kcc-pinball[data-presentation='true'] .kcc-pinball-progress>span{margin-top:12px}.kcc-pinball[data-presentation='true'] .kcc-pinball-winners{display:flex;flex-direction:column;gap:clamp(16px,3cqh,40px)}.kcc-pinball[data-presentation='true'] .kcc-pinball-winner{text-align:left;padding:0}.kcc-pinball[data-presentation='true'] .kcc-pinball-roster{margin-top:auto}}
       `}</style>
     </section>
   );

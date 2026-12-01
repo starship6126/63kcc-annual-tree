@@ -1,16 +1,15 @@
 'use client';
 
-import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, Check, ChevronRight, Gift, LockKeyhole, LogOut, Mail, PenLine, ShieldCheck, Users } from 'lucide-react';
 import type { EventView, Letter, Ornament, Participant, Person } from '../lib/types';
 import { api } from '../components/api';
-import { demoTickets, demoWinners } from '../components/demo-draw';
+import { demoDraw } from '../components/demo-draw';
+import DrawScreen from '../components/DrawScreen';
 import { ornamentPosition } from '../lib/ornament-layout';
 import { Modal, OrnamentIcon, ornamentKinds, ornamentNames } from '../components/ui';
 
-const Pinball = dynamic(() => import('../components/Pinball'), { ssr: false, loading: () => <p className="loading-note">트리 아래에 행운을 준비하고 있어요.</p> });
 type Panel = 'join' | 'compose' | 'mine' | 'inbox' | 'letter' | 'demo' | 'info' | null;
 const phaseText = { upcoming: '편지 작성을 준비하고 있어요', writing: '지금 마음을 남길 수 있어요', closed: '편지 작성이 잠시 닫혀 있어요', revealed: '우리의 편지가 열렸어요', expired: '행사 자료가 삭제됐어요' };
 
@@ -108,6 +107,7 @@ export default function Home() {
     } catch (err) { setNotice(err instanceof Error ? err.message : '나가기를 완료하지 못했어요. 다시 시도해주세요.'); }
   }
   const brand = <><span className="brand-mark"><img src="/kcc-mark.jpg" alt="KCC 본부 마크" width="404" height="440" /></span><span>KCC <span className="brand-year">63대 본부</span></span></>;
+  if (isParticipant && panel === 'demo') return <DrawScreen draw={demoDraw} demo onBack={() => setPanel(null)} />;
   return <main className={`home-page ${isParticipant ? 'home-participant' : 'home-entry'}`}>
     {isParticipant ? <a href="#main-content" className="skip-link">본문으로 건너뛰기</a> : null}
     <header className="site-header">
@@ -115,7 +115,7 @@ export default function Home() {
       {isParticipant ? <><nav className="header-nav" aria-label="편지 메뉴">
         <button onClick={() => open('mine')}><Mail size={16} /><span>내 편지</span></button>
         <button onClick={() => open('inbox')}><LockKeyhole size={16} /><span>받은 편지</span></button>
-        <button onClick={() => setPanel('demo')} className="draw-nav"><Gift size={16} /><span>럭키드로우</span></button>
+        <button data-draw-trigger onClick={() => setPanel('demo')} className="draw-nav"><Gift size={16} /><span>럭키드로우</span></button>
       </nav>
       <button className="header-join" aria-label={`${event?.me?.nickname} 계정에서 나가기`} onClick={() => { void logout(); }}><span>{event?.me?.nickname}</span><LogOut size={14} /></button></> : null}
     </header>
@@ -156,7 +156,6 @@ export default function Home() {
     {isParticipant && panel === 'compose' ? <ComposeModal editing={editing} canWrite={writingOpen} onClose={() => setPanel(null)} onSuccess={async () => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : '트리에 마음 하나를 걸었어요.'); }} /> : null}
     {isParticipant && (panel === 'mine' || panel === 'inbox') ? <LettersModal mode={panel} phase={phase} writingOpen={writingOpen} readingOpen={readingOpen} expiresAt={event?.expiresAt ?? null} onClose={() => setPanel(null)} onRead={letter => { void read(letter.id, panel === 'mine'); }} onEdit={letter => { setEditing(letter); setPanel('compose'); }} onDeleted={() => { void refresh(); }} /> : null}
     {isParticipant && panel === 'letter' && selected ? <Modal title="트리에 도착한 마음" onClose={() => setPanel(null)}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '지정한 수신자에게 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p>{selected.recipientId && selected.operatorReadable ? <span className="small-text muted">작성자의 동의에 따라 운영진도 읽을 수 있는 비밀편지예요.</span> : null}<span className="letter-signature">마음을 담아, 익명의 누군가가</span></div></Modal> : null}
-    {isParticipant && panel === 'demo' ? <Modal title="럭키드로우 체험" onClose={() => setPanel(null)} wide><p className="modal-intro demo-intro">가상의 닉네임으로 미리 보는 연출이며, 실제 추첨에는 영향을 주지 않아요.</p><Pinball entrants={demoTickets} winners={demoWinners} autoStart /></Modal> : null}
     {isParticipant && panel === 'info' ? <InfoModal onClose={() => setPanel(null)} /> : null}
   </main>;
 }

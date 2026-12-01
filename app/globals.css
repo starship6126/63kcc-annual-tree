@@ -689,3 +689,65 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .admin-data-table th, .admin-data-table td { padding-right: 12px; padding-left: 12px; }
   .admin-setting-row { gap: 12px; }
 }
+
+/* Drawing replaces the tree page rather than opening a dialog over it. */
+.draw-screen {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(6px, 1vmin, 20px);
+  width: 100%;
+  height: 100vh;
+  height: 100svh;
+  height: 100dvh;
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(8px, 1.6vmin, 40px);
+  overflow: hidden;
+  background: var(--ink-deep);
+  color: var(--text);
+}
+.draw-screen-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  flex-shrink: 0;
+  gap: clamp(8px, 1.5vmin, 32px);
+  min-width: 0;
+}
+.draw-screen-header h1 {
+  color: var(--text);
+  font-family: 'Gowun Batang', serif;
+  font-size: clamp(20px, 3vmin, 56px);
+  font-weight: 400;
+  line-height: 1.3;
+  text-align: center;
+}
+.draw-screen-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: clamp(12px, 1.6vmin, 28px);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.draw-screen-control:hover { background: var(--surface); color: var(--text); }
+.draw-screen-back { justify-self: start; }
+.draw-screen-expand { justify-self: end; }
+.draw-screen-control .lucide { width: clamp(18px, 2vmin, 36px); height: clamp(18px, 2vmin, 36px); }
+.draw-screen-note { flex-shrink: 0; color: var(--text-muted); font-size: clamp(12px, 1.5vmin, 24px); line-height: 1.5; text-align: center; }
+.draw-screen-content { display: flex; flex: 1 1 0; width: 100%; min-width: 0; min-height: 0; overflow: hidden; }
+.draw-screen-content > .kcc-pinball { flex: 1 1 0; width: 100%; height: 100%; min-width: 0; min-height: 0; max-width: none; }
+.draw-screen-loading { width: 100%; align-self: center; color: var(--text-secondary); font-size: 16px; text-align: center; }
+@media (max-width: 640px) {
+  .draw-screen-control { padding: 8px; }
+  .draw-screen-control span { display: none; }
+  .draw-screen-header h1 { font-size: 20px; }
+}

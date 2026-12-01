@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import dynamic from 'next/dynamic';
 import { ArrowLeft, ArrowRight, Expand, Mail, Play, Trophy } from 'lucide-react';
 import type { Draw, EventView, Letter } from '../../lib/types';
 import { ornamentPosition } from '../../lib/ornament-layout';
@@ -10,9 +9,9 @@ import { getPresentationLimits, paginateLetter, shouldAutoPresentDraw } from '..
 import { api } from '../../components/api';
 import { Modal, OrnamentIcon } from '../../components/ui';
 import { demoDraw } from '../../components/demo-draw';
+import DrawScreen from '../../components/DrawScreen';
 import './stage.css';
 
-const Pinball = dynamic(() => import('../../components/Pinball'), { ssr: false });
 const expiredEvent = (value: EventView): EventView => ({ ...value, phase: 'expired', writingOpen: false, readingOpen: false, me: null, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } });
 const stageStatus = {
   upcoming: '운영진이 편지 작성을 준비하고 있어요',
@@ -171,7 +170,7 @@ export default function StagePage() {
     window.addEventListener('resize', measure);
     window.visualViewport?.addEventListener('resize', measure);
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure); window.visualViewport?.removeEventListener('resize', measure); };
-  }, []);
+  }, [Boolean(drawView)]);
   useEffect(() => {
     const body = bodyRef.current;
     if (!activeLetter || drawView || !body) return;
@@ -200,6 +199,7 @@ export default function StagePage() {
     function onKeyDown(key: KeyboardEvent) {
       const target = key.target;
       if (key.ctrlKey || key.metaKey || key.altKey || (target instanceof Element && target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]'))) return;
+      if (drawView) return;
       if (key.key.toLowerCase() === 'f') {
         if (!key.repeat) { key.preventDefault(); void fullscreen(); }
         return;
@@ -222,6 +222,7 @@ export default function StagePage() {
   const guest = Boolean(event && !event.isAdmin && !event.me);
   const expired = event?.phase === 'expired';
   const ornaments = event?.readingOpen ? letters : event?.ornaments ?? [];
+  if (drawView) return <DrawScreen draw={drawView} demo={drawView.drawnAt === 'demo'} onBack={() => setDrawView(null)} />;
   return <main className="stage-page stage-tv">
     <header className="stage-header">
       <Link href="/" className="back-link"><ArrowLeft />편지 트리</Link>
@@ -257,10 +258,10 @@ export default function StagePage() {
         {guest && !expired ? <p className="stage-access-note">편지 열람은 진행자 또는 참여자 로그인 후 가능해요.</p> : <p className="stage-keyboard-note">F 전체화면 · ← → 편지와 페이지 이동</p>}
       </div>
       <div className="admin-actions">
-        <button className="btn btn-subtle" disabled={expired} onClick={() => { if (!isExpired()) { setSelectedLetterId(null); setLetterPage(0); setDrawView(demoDraw); } }}>화면 체험</button>
+        <button data-draw-trigger className="btn btn-subtle" disabled={expired} onClick={() => { if (!isExpired()) { setSelectedLetterId(null); setLetterPage(0); setDrawView(demoDraw); } }}>화면 체험</button>
         {guest && !expired ? <Link href="/admin" className="btn btn-subtle">진행자 로그인</Link> : null}
         {letters.length ? <button className="btn btn-subtle" onClick={() => selectLetter(letters[0]?.id ?? null)}><Mail />편지 읽기</button> : null}
-        {event?.draw || event?.isAdmin ? <button className="btn btn-primary" disabled={busy || (!event?.draw && (event?.writingOpen || !event?.readingOpen || event.stats.eligible < 3))} onClick={() => void startDraw()}>{event?.draw ? <Play /> : <Trophy />}{busy ? '준비 중…' : event?.draw ? '럭키드로우 재생' : '럭키드로우 시작'}</button> : null}
+        {event?.draw || event?.isAdmin ? <button data-draw-trigger className="btn btn-primary" disabled={busy || (!event?.draw && (event?.writingOpen || !event?.readingOpen || event.stats.eligible < 3))} onClick={() => void startDraw()}>{event?.draw ? <Play /> : <Trophy />}{busy ? '준비 중…' : event?.draw ? '럭키드로우 재생' : '럭키드로우 시작'}</button> : null}
       </div>
     </footer>
     {error || lettersError ? <p className="error-text stage-error" role="alert">{error || lettersError}</p> : null}
@@ -271,6 +272,5 @@ export default function StagePage() {
         <div className="stage-document-navigation" aria-label="다른 편지 선택"><button className="btn btn-subtle" disabled={letterIndex <= 0} onClick={() => selectLetter(letters[letterIndex - 1]?.id ?? null)}><ArrowLeft />이전 편지</button><span>{letterIndex + 1} / {letters.length}장</span><button className="btn btn-subtle" disabled={letterIndex >= letters.length - 1} onClick={() => selectLetter(letters[letterIndex + 1]?.id ?? null)}>다음 편지<ArrowRight /></button></div>
       </div>
     </Modal> : null}
-    {drawView ? <Modal title={drawView.drawnAt === 'demo' ? 'TV 추첨 체험' : '오늘 밤의 럭키드로우'} className="stage-draw-modal" onClose={() => setDrawView(null)} wide>{drawView.drawnAt === 'demo' ? <p className="stage-demo-note">가상 닉네임으로 보는 화면이며, 실제 추첨에는 영향을 주지 않아요.</p> : null}<Pinball entrants={drawView.entrants} winners={drawView.winners} autoStart presentation /></Modal> : null}
   </main>;
 }
