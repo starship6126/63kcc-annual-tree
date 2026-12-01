@@ -80,6 +80,19 @@ export function memberFor(state: State, id: string | null): Member {
   if (!p) throw new AppError(401, '참여코드로 먼저 입장해주세요.');
   return p;
 }
+export function removeParticipant(state: State, ticketId: string) {
+  assertAlive(state);
+  const participant = state.participants.find(member => member.ticketId === ticketId);
+  if (!participant) throw new AppError(404, '참여자를 찾을 수 없어요.');
+  if (state.draw?.status === 'running' && state.draw.entrants.some(ticket => ticket.id === ticketId))
+    throw new AppError(409, '추첨에 참여 중인 사용자는 경기가 끝난 뒤 삭제할 수 있어요.');
+  const lettersBefore = state.letters.length;
+  const codesBefore = state.codes.length;
+  state.letters = state.letters.filter(letter => letter.authorId !== participant.id && letter.recipientId !== participant.id);
+  state.codes = state.codes.filter(code => code.claimedBy !== participant.id && code.hash !== participant.codeHash);
+  state.participants = state.participants.filter(member => member.id !== participant.id);
+  return { deleted: true, removedLetters: lettersBefore - state.letters.length, removedCodes: codesBefore - state.codes.length };
+}
 export function safeMember(member: Member | undefined | null): Participant | null {
   return member ? { id: member.id, realName: member.realName, nickname: member.nickname } : null;
 }

@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 const shareTitle = '63대 KCC 본부 애뉴얼파티';
-const shareDescription = '2026.12.19 · 한 해의 고마움을 트리에 남겨주세요.';
+const shareDescription = '한 해의 고마움을 트리에 남겨주세요.';
 const shareImage = {
   url: '/annual-tree-share-v3.jpg',
   width: 1200,
@@ -13,7 +13,7 @@ const shareImage = {
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://kcc-annual-tree.vercel.app'),
-  title: '마음을 걸어두는 밤 | 63대 KCC 본부 애뉴얼파티',
+  title: shareTitle,
   description: shareDescription,
   openGraph: {
     type: 'website',

@@ -20,7 +20,7 @@
   position: absolute;
   top: 6vh;
   left: 0;
-  width: min(clamp(200px, 22vw, 500px), 24vh);
+  width: min(clamp(150px, 16.5vw, 375px), 18vh);
   pointer-events: none;
   animation: cross 78s linear -22s infinite;
   will-change: transform;

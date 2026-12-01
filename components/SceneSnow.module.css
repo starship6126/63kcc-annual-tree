@@ -1,0 +1,44 @@
+.snow {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.flake {
+  position: absolute;
+  top: -8px;
+  width: var(--snow-size);
+  height: 100%;
+  opacity: var(--snow-opacity);
+  pointer-events: none;
+  animation: fall var(--snow-duration) linear var(--snow-delay) infinite;
+}
+
+.flake::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--snow-size);
+  height: var(--snow-size);
+  border-radius: 50%;
+  background: #f5f5ef;
+  box-shadow: 0 0 3px rgba(245, 245, 239, .16);
+  content: '';
+}
+
+@keyframes fall {
+  from { transform: translate3d(0, -8px, 0); }
+  to { transform: translate3d(var(--snow-drift), calc(100% + 16px), 0); }
+}
+
+@media (max-width: 600px) {
+  .flake:nth-child(n + 19) { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snow { display: none; }
+  .flake { animation: none; }
+}

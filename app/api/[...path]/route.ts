@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { readState, transact } from '@/lib/store';
 import { attemptAdmission } from '@/lib/admission';
 import { deleteUnusedParticipationCodes, issueParticipationCodes, participationCodeInventory } from '@/lib/participation-codes';
-import { AppError, assertAlive, drawWinners, eraseEvent, eventView, finishDraw, getLetter, isDrawDue, isReadingOpen, listLetters, memberFor, removeLetter, reveal, safeDraw, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle, type State } from '@/lib/domain';
+import { AppError, assertAlive, drawWinners, eraseEvent, eventView, finishDraw, getLetter, isDrawDue, isReadingOpen, listLetters, memberFor, removeLetter, removeParticipant, reveal, safeDraw, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle, type State } from '@/lib/domain';
 import { digest, equal, isParticipationCode, normalizeCode, readSession, signSession } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
@@ -116,6 +116,10 @@ async function handleWrite(req: NextRequest, path: string[]) {
   }
   if (path[0] === 'admin') {
     admin(req);
+    if (req.method === 'DELETE' && path.length === 3 && path[1] === 'participants') {
+      if (input.confirm !== path[2]) throw new AppError(400, '삭제할 참여자를 다시 확인해주세요.');
+      return json(await transact(state => removeParticipant(state, path[2])));
+    }
     if (req.method === 'POST' && joined === 'admin/codes') {
       const codes = await transact(state => issueParticipationCodes(state, input.count));
       return json({ codes });

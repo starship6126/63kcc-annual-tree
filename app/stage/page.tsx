@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, ArrowRight, Expand } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Expand, Snowflake } from 'lucide-react';
 import type { Draw, EventView, Letter } from '../../lib/types';
 import { ornamentPosition } from '../../lib/ornament-layout';
+import { getTreePage, ORNAMENTS_PER_TREE } from '../../lib/tree-pages';
 import { getPresentationLimits, paginateLetter, shouldAutoPresentDraw } from '../../lib/presentation';
 import { api } from '../../components/api';
 import { Modal, OrnamentIcon } from '../../components/ui';
@@ -12,6 +13,7 @@ import DrawScreen from '../../components/DrawScreen';
 import StageAtmosphere from '../../components/StageAtmosphere';
 import StageOrnament from '../../components/StageOrnament';
 import StageMusic from '../../components/StageMusic';
+import { SceneSnow, useSceneSnow } from '../../components/SceneSnow';
 import './stage.css';
 
 const expiredEvent = (value: EventView): EventView => ({ ...value, phase: 'expired', writingOpen: false, readingOpen: false, me: null, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } });
@@ -36,6 +38,8 @@ function stageOrnamentPosition(index: number, total: number, id: string): StageO
 }
 
 export default function StagePage() {
+  const [snow, setSnow] = useSceneSnow();
+  const [treePageIndex, setTreePageIndex] = useState(0);
   const [event, setEvent] = useState<EventView | null>(null);
   const [letters, setLetters] = useState<Letter[]>([]);
   const [selectedLetterId, setSelectedLetterId] = useState<string | null>(null);
@@ -167,6 +171,9 @@ export default function StagePage() {
     try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
     catch { setError('브라우저의 전체화면 기능을 사용해주세요.'); }
   }, []);
+  const tree = getTreePage(event?.ornaments ?? [], treePageIndex);
+  useEffect(() => { setTreePageIndex(tree.index); }, [tree.index]);
+  const publicLetters = useMemo(() => new Map(letters.map(letter => [letter.id, letter])), [letters]);
   const ornamentNicknames = useMemo(() => new Map((event?.ornaments ?? []).flatMap(ornament => ornament.nickname ? [[ornament.id, ornament.nickname] as const] : [])), [event?.ornaments]);
   const activeLetter = selectedLetterId ? letters.find(letter => letter.id === selectedLetterId) : null;
   const activeNickname = activeLetter ? ornamentNicknames.get(activeLetter.id) : undefined;
@@ -212,7 +219,13 @@ export default function StagePage() {
     void document.fonts?.ready.then(schedule);
     return () => { active = false; cancelAnimationFrame(frame); observer?.disconnect(); window.removeEventListener('resize', schedule); window.visualViewport?.removeEventListener('resize', schedule); document.fonts?.removeEventListener('loadingdone', schedule); };
   }, [activeLetter?.id, Boolean(drawView)]);
-  const selectLetter = useCallback((id: string | null, page = 0) => { setSelectedLetterId(id); setLetterPage(page); }, []);
+  const selectLetter = useCallback((id: string | null, page = 0) => {
+    setSelectedLetterId(id); setLetterPage(page);
+    if (id) {
+      const index = event?.ornaments.findIndex(ornament => ornament.id === id) ?? -1;
+      if (index >= 0) setTreePageIndex(Math.floor(index / ORNAMENTS_PER_TREE));
+    }
+  }, [event?.ornaments]);
   useEffect(() => {
     function onKeyDown(key: KeyboardEvent) {
       const target = key.target;
@@ -238,8 +251,11 @@ export default function StagePage() {
   }, [activeLetter, drawView, fullscreen, isExpired, letterIndex, letters, pageIndex, pages.length, presentationLimits, selectLetter]);
 
   const expired = event?.phase === 'expired';
-  const ornaments = event?.readingOpen ? letters : event?.ornaments ?? [];
+  const ornaments = tree.items;
+  const changeTree = (index: number) => { setSelectedLetterId(null); setLetterPage(0); setTreePageIndex(index); };
   return <><StageMusic>{!drawView ? <>
+      {tree.totalPages > 1 ? <div className="stage-tree-pager" role="group" aria-label="트리 넘기기"><button type="button" disabled={tree.index === 0} onClick={() => changeTree(tree.index - 1)} aria-label="이전 트리"><ArrowLeft /></button><span aria-live="polite">{tree.index + 1} / {tree.totalPages}</span><button type="button" disabled={tree.index === tree.totalPages - 1} onClick={() => changeTree(tree.index + 1)} aria-label="다음 트리"><ArrowRight /></button></div> : null}
+      <button type="button" aria-pressed={snow} onClick={() => setSnow(value => !value)}><Snowflake /><span>{snow ? '눈 끄기' : '눈 켜기'}</span></button>
       <button data-draw-trigger className="stage-plain-button" aria-busy={busy} disabled={busy || expired || (!event?.draw && (!event?.isAdmin || event?.writingOpen || !event?.readingOpen || (event?.stats.eligible ?? 0) < 3))} onClick={() => void startDraw()}>럭키드로우</button>
       <button type="button" data-stage-fullscreen onClick={() => void fullscreen()} aria-label="전체화면 전환"><Expand /><span>전체화면</span></button>
     </> : null}</StageMusic>{drawView ? <DrawScreen draw={drawView} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
@@ -247,12 +263,14 @@ export default function StagePage() {
       <img className="stage-panorama-image" src="/winter-tree-stage-photo.webp" alt="" width="1920" height="1080" />
     </div>
     <StageAtmosphere />
+    <SceneSnow enabled={snow} />
       <section ref={sceneRef} className="stage-scene" aria-label="함께 채워가는 편지 트리">
         <div className="stage-tree-frame" style={treeFrameSize ?? undefined}>
-          <div className="stage-ornaments" aria-label="트리의 전체편지 장식">
+          <div className="stage-ornaments" aria-label="트리에 걸린 편지 장식">
             {ornaments.map((letter, index) => {
               const nickname = ornamentNicknames.get(letter.id);
-              return <button key={letter.id} className="tree-ornament stage-ornament" style={stageOrnamentPosition(index, ornaments.length, letter.id)} disabled={!event?.readingOpen} onClick={() => selectLetter(letter.id)} title={nickname} aria-label={event?.readingOpen ? nickname ? `${nickname} 닉네임의 전체편지 읽기` : `${index + 1}번째 전체편지 읽기` : nickname ? `${nickname} 닉네임의 공개를 기다리는 편지 장식` : '공개를 기다리는 편지 장식'}><StageOrnament kind={letter.ornament} />{nickname ? <span className="stage-ornament-label">{nickname}</span> : null}</button>;
+              const canRead = Boolean(event?.readingOpen && publicLetters.has(letter.id));
+              return <button key={letter.id} data-ornament-id={letter.id} className="tree-ornament stage-ornament" style={stageOrnamentPosition(index, ornaments.length, letter.id)} disabled={!canRead} onClick={() => { if (canRead) selectLetter(letter.id); }} title={nickname} aria-label={canRead ? nickname ? `${nickname} 닉네임의 전체편지 읽기` : `${index + 1}번째 전체편지 읽기` : nickname ? `${nickname} 닉네임의 편지 장식` : '트리에 걸린 편지 장식'}><StageOrnament kind={letter.ornament} />{nickname ? <span className="stage-ornament-label">{nickname}</span> : null}</button>;
             })}
           </div>
         </div>
@@ -262,17 +280,14 @@ export default function StagePage() {
     </div>
     <div className="stage-workarea">
       <aside className="stage-join-panel stage-info-panel" aria-label="KCC 본부 행사 안내">
-        <div className="stage-info-copy"><div className="stage-event-brand"><div className="stage-event-kicker"><span className="stage-kcc-mark"><img src="/kcc-mark.jpg" alt="KCC 본부 마크" width="404" height="440" /></span><span>63대 KCC 본부</span></div><h1>애뉴얼파티</h1></div>
-        <p className="stage-event-caption">마음을 걸어두는 밤</p>
-        <p className="stage-event-time">2026.12.19</p>
-        <p className="stage-letter-total"><strong>{event?.stats.letters ?? 0}</strong><span>장의 편지</span></p></div>
+        <div className="stage-info-copy"><div className="stage-event-brand"><div className="stage-event-kicker">63대 KCC 본부</div><h1>애뉴얼파티</h1></div>
+        <p className="stage-letter-total"><strong>{event?.stats.letters ?? 0}</strong><span>개의 장식</span></p></div>
       </aside>
 
       <aside className="stage-join-panel stage-qr-panel" aria-label="휴대폰 참여 안내">
         <div className="stage-join-action"><div className="stage-join-qr"><img src="/join-qr.svg" alt="휴대폰으로 참여 사이트 열기 QR 코드" width="256" height="256" /></div>
         <div className="stage-join-copy"><p className="stage-join-title">휴대폰으로 편지 남기기</p>
-        <p className="stage-join-url">kcc-annual-tree.vercel.app</p>
-        <p className="stage-code-note">운영진에게 받은 개인 참여코드로 입장해주세요.</p></div></div>
+        <p className="stage-join-url">kcc-annual-tree.vercel.app</p></div></div>
       </aside>
     </div>
 
