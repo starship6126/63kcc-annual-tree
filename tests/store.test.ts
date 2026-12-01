@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CLOSE, OPEN, fixture, write } from './fixtures';
-import { RETENTION_MS, drawWinners, eraseEvent, initialState, register, reveal, type State } from '../lib/domain';
+import { RETENTION_MS, drawWinners, eraseEvent, finishDraw, initialState, register, reveal, type State } from '../lib/domain';
 
 const mocked = vi.hoisted(() => ({
   get: vi.fn(), put: vi.fn(),
@@ -78,9 +78,15 @@ describe('storage compare-and-swap acceptance', () => {
     expect(results.every(draw => JSON.stringify(draw) === JSON.stringify(results[0]))).toBe(true);
     expect(results[0].entrants).toHaveLength(8);
     expect(new Set(results[0].entrants.map(p => p.id)).size).toBe(8);
-    expect(new Set(results[0].winners.map(p => p.id)).size).toBe(3);
+    expect(results[0].winners).toEqual([]);
+    expect(results[0].status).toBe('running');
     expect(await transact(s => drawWinners(s, CLOSE + 1000), memory.adapter, CLOSE + 1000)).toEqual(results[0]);
-    expect(memory.state.draw).toEqual(results[0]);
+    const finishes = await Promise.all(Array.from({ length: 4 }, () => transact(s => finishDraw(s, CLOSE + 30_000), memory.adapter, CLOSE + 30_000)));
+    expect(finishes.every(draw => JSON.stringify(draw) === JSON.stringify(finishes[0]))).toBe(true);
+    expect(finishes[0].status).toBe('complete');
+    expect(new Set(finishes[0].winners.map(p => p.id)).size).toBe(3);
+    expect(finishes[0].seed).toBe(results[0].seed);
+    expect(memory.state.draw).toEqual(finishes[0]);
   });
 
   it('does not persist a transaction whose authorization or validation fails', async () => {

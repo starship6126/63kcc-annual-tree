@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { readState, transact } from '@/lib/store';
 import { attemptAdmission } from '@/lib/admission';
 import { deleteUnusedParticipationCodes, issueParticipationCodes, participationCodeInventory } from '@/lib/participation-codes';
-import { AppError, assertAlive, drawWinners, eraseEvent, eventView, getLetter, isReadingOpen, listLetters, memberFor, removeLetter, reveal, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle, type State } from '@/lib/domain';
+import { AppError, assertAlive, drawWinners, eraseEvent, eventView, finishDraw, getLetter, isDrawDue, isReadingOpen, listLetters, memberFor, removeLetter, reveal, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle, type State } from '@/lib/domain';
 import { digest, equal, isParticipationCode, normalizeCode, readSession, signSession } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
@@ -49,11 +49,18 @@ async function handleGet(req: NextRequest, path: string[]) {
     if (!key || !equal(req.headers.get('authorization') || '', `Bearer ${key}`)) throw new AppError(401, '인증이 필요해요.');
     return json({ ok: true, automaticCleanup: false });
   }
-  const state = await readState();
+  if (joined === 'admin') admin(req);
+  let state = await readState();
+  if ((joined === 'event' || joined === 'admin') && isDrawDue(state)) {
+    state = await transact(latest => {
+      // A concurrent erase or another finisher must win over this stale read.
+      if (!latest.expired && isDrawDue(latest)) finishDraw(latest);
+      return latest;
+    });
+  }
   const identity = identities(req);
   if (joined === 'event') return json(eventView(state, identity.memberId, identity.isAdmin));
   if (joined === 'admin') {
-    admin(req);
     const alive = !state.expired;
     const visible = isReadingOpen(state);
     const total = alive ? state.codes.length : 0;
@@ -129,6 +136,7 @@ async function handleWrite(req: NextRequest, path: string[]) {
       return json(result);
     }
     if (req.method === 'POST' && joined === 'admin/draw') return json({ draw: await transact(state => drawWinners(state)) });
+    if (req.method === 'POST' && joined === 'admin/draw/finish') return json({ draw: await transact(state => finishDraw(state)) });
     if (req.method === 'PATCH' && path.length === 3 && path[1] === 'letters') {
       if (typeof input.hidden !== 'boolean') throw new AppError(400, '숨김 상태를 확인해주세요.');
       await transact(state => {

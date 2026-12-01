@@ -4,7 +4,13 @@ export interface Person { id: string; name: string }
 export interface Participant { id: string; realName: string; nickname: string }
 export interface Letter { id: string; body: string; ornament: Ornament; recipientId: string | null; recipientName?: string; createdAt: string; hidden?: boolean; operatorReadable?: boolean }
 export interface Ticket { id: string; nickname: string; ornament: Ornament }
-export interface Draw { entrants: Ticket[]; winners: Ticket[]; drawnAt: string }
+export interface DrawFinish { ticketId: string; timeMs: number; rank: number }
+export interface Draw {
+  entrants: Ticket[]; winners: Ticket[]; drawnAt: string;
+  // Older saved draws have only the three fields above and remain immutable results.
+  seed?: string; engineVersion?: 1; status?: 'running' | 'complete';
+  completedAt?: string; finishes?: DrawFinish[];
+}
 export interface EventView {
   writingOpen: boolean; readingOpen: boolean;
   phase: Phase; opensAt: string; closesAt: string; revealedAt: string | null; expiresAt: string | null;

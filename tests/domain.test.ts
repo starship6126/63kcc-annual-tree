@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   AppError, CLOSES_AT, OPENS_AT, RETENTION_MS, assertAlive, assertWriting, drawWinners,
-  eligibleTickets, eraseEvent, eventView, expiresAt, getLetter, initialState, isReadingOpen, isWritingOpen, letterInput,
+  eligibleTickets, eraseEvent, eventView, expiresAt, finishDraw, getLetter, initialState, isDrawDue, isReadingOpen, isWritingOpen, letterInput,
   listLetters, memberFor, normalText, phase, purgeExpired, register, removeLetter,
   reveal, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle,
 } from '../lib/domain';
 import { CLOSE, OPEN, fixture, write } from './fixtures';
+import { simulateDrawRace } from '../lib/draw-race';
 
 function status(fn: () => unknown, code: number) {
   try { fn(); throw new Error('Expected an AppError'); }
@@ -249,7 +250,7 @@ describe('one-person-one-ball lucky draw', () => {
     setWritingOpen(state, false); setReadingOpen(state, false);
     status(() => drawWinners(state, OPEN), 403); expect(state.draw).toBeNull();
     setReadingOpen(state, true);
-    expect(drawWinners(state, OPEN).winners).toHaveLength(3);
+    expect(drawWinners(state, OPEN)).toMatchObject({ status: 'running', winners: [] });
   });
   it('counts each valid author once regardless of letter count and public/private mix', () => {
     const state = fixture(5);
@@ -272,21 +273,57 @@ describe('one-person-one-ball lucky draw', () => {
     expect(state.draw).toBeNull();
   });
 
-  it('persists exactly three distinct winners and never rerolls an existing result', () => {
+  it('starts an immutable race without picking winners, then persists its first three arrivals', () => {
     const state = fixture(8);
     for (let i = 0; i < 8; i++) { write(state, i); write(state, i); }
     reveal(state, CLOSE);
     const first = drawWinners(state, CLOSE);
     expect(first.entrants).toHaveLength(8);
-    expect(first.winners).toHaveLength(3);
-    expect(new Set(first.winners.map(t => t.id)).size).toBe(3);
-    expect(first.winners.every(w => first.entrants.some(t => t.id === w.id))).toBe(true);
+    expect(first).toMatchObject({ winners: [], status: 'running', engineVersion: 1 });
+    expect(first.seed).toMatch(/^[a-f0-9]{32}$/);
     expect(drawWinners(state, CLOSE + 1000)).toBe(first);
     expect(first.drawnAt).toBe(new Date(CLOSE).toISOString());
-    expect(drawWinners(state, CLOSE + RETENTION_MS)).toBe(first);
+    const inputs = structuredClone(first);
+    expect(isDrawDue(state, CLOSE + 29999)).toBe(false);
+    status(() => finishDraw(state, CLOSE + 29999), 409);
+    expect(state.draw).toEqual(inputs);
+    expect(isDrawDue(state, CLOSE + 30000)).toBe(true);
+    const final = finishDraw(state, CLOSE + 30000);
+    const simulated = simulateDrawRace(inputs.entrants, inputs.seed!);
+    expect(final.winners).toEqual(simulated.winners);
+    expect(final.finishes).toEqual(simulated.finishes.slice(0, 3));
+    expect(final.winners).toHaveLength(3);
+    expect(new Set(final.winners.map(t => t.id)).size).toBe(3);
+    expect(final.winners.every(w => final.entrants.some(t => t.id === w.id))).toBe(true);
+    expect(final).toMatchObject({ seed: inputs.seed, entrants: inputs.entrants, drawnAt: inputs.drawnAt, status: 'complete' });
+    expect(isDrawDue(state, CLOSE + 30000)).toBe(false);
+    expect(finishDraw(state, CLOSE + RETENTION_MS)).toBe(final);
     setWritingOpen(state, true); setReadingOpen(state, false);
-    expect(drawWinners(state, CLOSE + RETENTION_MS)).toBe(first);
+    expect(drawWinners(state, CLOSE + RETENTION_MS)).toBe(final);
     eraseEvent(state); status(() => drawWinners(state, CLOSE + RETENTION_MS), 410);
+  });
+
+  it('resumes the same pending race and can settle it through a later start request', () => {
+    const state = fixture(3); for (let index = 0; index < 3; index++) write(state, index);
+    reveal(state, CLOSE); const started = structuredClone(drawWinners(state, CLOSE));
+    state.letters.forEach(letter => { letter.hidden = true; });
+    const settled = drawWinners(state, CLOSE + 31000);
+    expect(settled).toMatchObject({ seed: started.seed, entrants: started.entrants, status: 'complete' });
+    expect(settled.winners).toHaveLength(3);
+  });
+
+  it('rejects a missing, deleted or unsupported race and preserves legacy saved results', () => {
+    const state = fixture(3); status(() => finishDraw(state, CLOSE), 400);
+    for (let index = 0; index < 3; index++) write(state, index);
+    const entrants = eligibleTickets(state);
+    const legacy = { entrants, winners: [...entrants].reverse(), drawnAt: new Date(CLOSE).toISOString() };
+    state.draw = legacy;
+    expect(finishDraw(state, CLOSE + 30000)).toBe(legacy);
+    expect(drawWinners(state, CLOSE + 30000)).toBe(legacy);
+    state.draw = { ...legacy, winners: [], seed: 'broken', engineVersion: 99 as 1, status: 'running' };
+    expect(isDrawDue(state, CLOSE + 30000)).toBe(false);
+    status(() => finishDraw(state, CLOSE + 30000), 503);
+    eraseEvent(state); status(() => finishDraw(state, CLOSE + 30000), 410);
   });
 });
 

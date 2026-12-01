@@ -61,6 +61,8 @@ export default function StagePage() {
         const drawnAt = next.draw?.drawnAt ?? null;
         const autoPresent = shouldAutoPresentDraw({ ...drawSeenRef.current, currentDrawnAt: drawnAt, expired: false });
         if (drawnAt && next.draw) {
+          const latestDraw = next.draw;
+          setDrawView(previous => previous?.drawnAt === latestDraw.drawnAt ? latestDraw : previous);
           if (autoPresent && !presentedDraws.current.has(drawnAt)) {
             setSelectedLetterId(null); setLetterPage(0); setDrawView(next.draw);
           }

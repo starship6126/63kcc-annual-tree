@@ -13,6 +13,8 @@ export default function DrawScreen({ draw, demo = false, onBack }: { draw: Draw;
   const closing = useRef(false);
   const ownsFullscreen = useRef(false);
   const deliberateExit = useRef(false);
+  const mounted = useRef(false);
+  const pendingFullscreen = useRef(false);
   const [fullscreen, setFullscreen] = useState(false);
   backCallback.current = onBack;
 
@@ -38,7 +40,7 @@ export default function DrawScreen({ draw, demo = false, onBack }: { draw: Draw;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     backRef.current?.focus({ preventScroll: true });
-    let active = true;
+    mounted.current = true;
     let wasFullscreen = Boolean(document.fullscreenElement);
     setFullscreen(wasFullscreen);
     const onFullscreenChange = () => {
@@ -57,14 +59,17 @@ export default function DrawScreen({ draw, demo = false, onBack }: { draw: Draw;
     document.addEventListener('fullscreenchange', onFullscreenChange);
     window.addEventListener('keydown', onKey);
     // Only direct user gestures can request browser fullscreen. Live TV updates use the same full-viewport layout.
-    if (!document.fullscreenElement && typeof document.documentElement.requestFullscreen === 'function' && navigator.userActivation?.isActive) {
+    if (!document.fullscreenElement && !pendingFullscreen.current && typeof document.documentElement.requestFullscreen === 'function' && navigator.userActivation?.isActive) {
+      pendingFullscreen.current = true;
       void document.documentElement.requestFullscreen().then(() => {
-        if (active) ownsFullscreen.current = true;
+        // Strict Mode can replay this effect while the request is pending.
+        // Read the current mount, rather than the first effect's closed-over flag.
+        if (mounted.current) ownsFullscreen.current = true;
         else if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => { pendingFullscreen.current = false; });
     }
     return () => {
-      active = false;
+      mounted.current = false;
       document.body.style.overflow = previousOverflow;
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       window.removeEventListener('keydown', onKey);
@@ -79,6 +84,6 @@ export default function DrawScreen({ draw, demo = false, onBack }: { draw: Draw;
       <button type="button" className="draw-screen-control draw-screen-expand" onClick={() => { void toggleFullscreen(); }} aria-label={fullscreen ? '전체화면 해제 · F 키' : '전체화면 확대 · F 키'}>{fullscreen ? <Minimize /> : <Expand />}<span>{fullscreen ? '확대 해제' : '화면 확대'}</span></button>
     </header>
     {demo ? <p className="draw-screen-note">가상 닉네임 체험 · 실제 추첨에는 영향이 없어요</p> : null}
-    <section className="draw-screen-content" aria-label="참여자 장식 핀볼 추첨"><Pinball key={draw.drawnAt} entrants={draw.entrants} winners={draw.winners} autoStart presentation /></section>
+    <section className="draw-screen-content" aria-label="참여자 장식 핀볼 추첨"><Pinball key={draw.drawnAt} entrants={draw.entrants} winners={draw.winners} seed={draw.seed} engineVersion={draw.engineVersion} autoStart presentation /></section>
   </main>;
 }

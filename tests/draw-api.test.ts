@@ -1,0 +1,162 @@
+import { NextRequest } from 'next/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { drawWinners, eraseEvent, finishDraw, reveal, type State } from '../lib/domain';
+import { signSession } from '../lib/security';
+import { fixture, OPEN, write } from './fixtures';
+
+const memory = vi.hoisted(() => ({
+  state: null as State | null, version: 0, writes: 0, reads: 0,
+  afterSnapshot: null as (() => void) | null,
+}));
+vi.mock('../lib/store', async importOriginal => {
+  const store = await importOriginal<typeof import('../lib/store')>();
+  const adapter = {
+    async read() { return { state: structuredClone(memory.state!), etag: String(memory.version) }; },
+    async write(state: State, etag: string | null) {
+      if (etag !== String(memory.version)) throw new Error('Precondition failed');
+      memory.state = structuredClone(state); memory.version++; memory.writes++;
+    },
+  };
+  return {
+    async readState() {
+      memory.reads++;
+      const snapshot = structuredClone(memory.state!);
+      const hook = memory.afterSnapshot; memory.afterSnapshot = null; hook?.();
+      return snapshot;
+    },
+    transact: (fn: (state: State) => unknown) => store.transact(fn, adapter),
+  };
+});
+import { GET } from '../app/api/[...path]/route';
+
+const HOST = 'https://kcc.example';
+const operator = () => `kcc_admin=${signSession('operator', 'admin')}`;
+const attendee = () => `kcc_member=${signSession(memory.state!.participants[0].id, 'member')}`;
+async function request(path: string, options: { method?: 'GET' | 'POST'; cookie?: string; input?: unknown; origin?: string | null } = {}) {
+  const method = options.method || 'GET';
+  const headers: Record<string, string> = {};
+  if (options.cookie) headers.cookie = options.cookie;
+  if (method !== 'GET' && options.origin !== null) headers.origin = options.origin || HOST;
+  const req = new NextRequest(`${HOST}/api/${path}`, { method, headers, ...(method === 'POST' ? { body: JSON.stringify(options.input ?? {}) } : {}) });
+  const response = await GET(req, { params: Promise.resolve({ path: path.split('/') }) });
+  return { status: response.status, data: await response.json(), response };
+}
+const start = (input: unknown = {}) => request('admin/draw', { method: 'POST', cookie: operator(), input });
+const finish = (input: unknown = {}) => request('admin/draw/finish', { method: 'POST', cookie: operator(), input });
+
+beforeEach(() => {
+  vi.stubEnv('SESSION_SECRET', 'race-api-test-only-secret-at-least-32-characters');
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(OPEN);
+  memory.state = fixture(8);
+  for (let index = 0; index < 8; index++) { write(memory.state, index); write(memory.state, index, (index + 1) % 8); }
+  reveal(memory.state, OPEN);
+  memory.version = 0; memory.writes = 0; memory.reads = 0; memory.afterSnapshot = null;
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+describe('server-authoritative finish-line race protocol', () => {
+  it('starts one seeded race with one entrant per person and no preselected winners, ignoring client controls', async () => {
+    const result = await start({ seed: 'client-controlled-seed', winners: [{ id: 'attacker' }], entrants: [{ id: 'attacker' }], status: 'complete' });
+    expect(result.status).toBe(200);
+    expect(result.data.draw).toMatchObject({ status: 'running', engineVersion: 1, winners: [] });
+    expect(result.data.draw.seed).toEqual(expect.any(String));
+    expect(result.data.draw.seed).not.toBe('client-controlled-seed');
+    expect(result.data.draw.entrants).toHaveLength(8);
+    expect(new Set(result.data.draw.entrants.map((entry: { id: string }) => entry.id)).size).toBe(8);
+    expect(result.data.draw.entrants.some((entry: { id: string }) => entry.id === 'attacker')).toBe(false);
+    expect((await start()).data).toEqual(result.data);
+    expect(result.response.headers.get('cache-control')).toBe('private, no-store, max-age=0');
+  });
+
+  it('authorizes finish requests on the server and rejects missing or foreign browser origins', async () => {
+    await start(); const before = structuredClone(memory.state); const writes = memory.writes;
+    for (const cookie of [undefined, attendee()]) expect((await request('admin/draw/finish', { method: 'POST', cookie })).status).toBe(401);
+    for (const origin of [null, 'https://attacker.example']) expect((await request('admin/draw/finish', { method: 'POST', cookie: operator(), origin })).status).toBe(403);
+    expect(memory.state).toEqual(before); expect(memory.writes).toBe(writes);
+  });
+
+  it('returns explicit errors for an absent race and refuses to settle one millisecond early', async () => {
+    expect((await finish()).status).toBe(400);
+    await start(); const before = structuredClone(memory.state); const writes = memory.writes;
+    vi.setSystemTime(OPEN + 29_999);
+    expect((await finish({ completedAt: new Date(OPEN + 999_999).toISOString() })).status).toBe(409);
+    expect(memory.state).toEqual(before); expect(memory.writes).toBe(writes);
+  });
+
+  it('stores the first three simulated finishers after thirty seconds and never accepts posted winners', async () => {
+    const started = await start(); vi.setSystemTime(OPEN + 30_000);
+    const finished = await finish({ winners: [{ id: 'attacker', nickname: '조작된당첨자' }], seed: 'replacement-seed', finishes: [{ ticketId: 'attacker', timeMs: 0, rank: 1 }] });
+    expect(finished.status).toBe(200); expect(finished.data.draw.status).toBe('complete');
+    expect(finished.data.draw.seed).toBe(started.data.draw.seed);
+    expect(finished.data.draw.entrants).toEqual(started.data.draw.entrants);
+    expect(finished.data.draw.winners).toHaveLength(3);
+    expect(new Set(finished.data.draw.winners.map((entry: { id: string }) => entry.id)).size).toBe(3);
+    const finishes = finished.data.draw.finishes as { ticketId: string; rank: number; timeMs: number }[];
+    expect(finishes).toHaveLength(3); expect(finishes.map(entry => entry.rank)).toEqual([1, 2, 3]);
+    expect(finishes.map(entry => entry.ticketId)).toEqual(finished.data.draw.winners.map((entry: { id: string }) => entry.id));
+    expect(finishes.every((entry, index) => Number.isFinite(entry.timeMs) && (index === 0 || entry.timeMs >= finishes[index - 1].timeMs))).toBe(true);
+    expect(JSON.stringify(finished.data)).not.toContain('attacker');
+    expect((await finish()).data).toEqual(finished.data);
+    expect((await start()).data).toEqual(finished.data);
+    expect(memory.state!.draw).toEqual(finished.data.draw);
+  });
+
+  it('publishes the same persisted result when simultaneous finish requests retry through CAS', async () => {
+    await start(); vi.setSystemTime(OPEN + 30_000);
+    const responses = await Promise.all(Array.from({ length: 4 }, () => finish()));
+    expect(responses.every(result => result.status === 200)).toBe(true);
+    expect(responses.every(result => JSON.stringify(result.data) === JSON.stringify(responses[0].data))).toBe(true);
+    expect(responses[0].data.draw.winners).toHaveLength(3);
+    expect(memory.state!.draw).toEqual(responses[0].data.draw);
+  });
+
+  it('does not settle a running race on an early event poll, then automatically persists it when due', async () => {
+    const started = await start(); const writes = memory.writes;
+    vi.setSystemTime(OPEN + 29_999);
+    const early = await request('event');
+    expect(early.data.draw).toEqual(started.data.draw); expect(memory.writes).toBe(writes);
+    vi.setSystemTime(OPEN + 30_000);
+    const settled = await request('event');
+    expect(settled.status).toBe(200); expect(settled.data.draw.status).toBe('complete');
+    expect(settled.data.draw.winners).toHaveLength(3); expect(memory.writes).toBe(writes + 1);
+    expect(memory.state!.draw).toEqual(settled.data.draw);
+    expect(settled.response.headers.get('vary')).toBe('Cookie');
+    const after = memory.writes; expect((await request('event')).data.draw).toEqual(settled.data.draw); expect(memory.writes).toBe(after);
+  });
+
+  it('checks operator identity before an admin poll can settle the race', async () => {
+    await start(); vi.setSystemTime(OPEN + 30_000); const writes = memory.writes; memory.reads = 0;
+    expect((await request('admin')).status).toBe(401); expect(memory.reads).toBe(0); expect(memory.writes).toBe(writes);
+    const result = await request('admin', { cookie: operator() });
+    expect(result.status).toBe(200); expect(result.data.event.draw.status).toBe('complete');
+    expect(memory.writes).toBe(writes + 1);
+  });
+
+  it('rechecks an erased latest state instead of reviving a stale pending draw', async () => {
+    await start(); vi.setSystemTime(OPEN + 30_000);
+    memory.afterSnapshot = () => { eraseEvent(memory.state!); memory.version++; };
+    const result = await request('event');
+    expect(result.status).toBe(200); expect(result.data).toMatchObject({ phase: 'expired', draw: null, me: null });
+    expect(memory.state).toMatchObject({ expired: true, draw: null, participants: [], letters: [], codes: [] });
+    expect((await finish()).status).toBe(410);
+  });
+
+  it('preserves a result another request settled after the snapshot instead of starting a new race', async () => {
+    const started = await start(); vi.setSystemTime(OPEN + 30_000);
+    let expected: State['draw'] = null;
+    memory.afterSnapshot = () => { expected = structuredClone(finishDraw(memory.state!, OPEN + 30_000)); memory.version++; };
+    const result = await request('event');
+    expect(result.data.draw).toEqual(expected); expect(result.data.draw.seed).toBe(started.data.draw.seed);
+    expect(memory.state!.draw).toEqual(expected);
+  });
+
+  it('returns existing legacy saved results unchanged without a new seed or race', async () => {
+    const entrants = memory.state!.participants.slice(0, 3).map(participant => ({ id: participant.ticketId, nickname: participant.nickname, ornament: 'star' as const }));
+    const legacy = { entrants, winners: entrants, drawnAt: new Date(OPEN - 10 * 60_000).toISOString() };
+    memory.state!.draw = structuredClone(legacy);
+    const poll = await request('event'); expect(poll.data.draw).toEqual(legacy); expect(memory.writes).toBe(0);
+    expect((await start()).data.draw).toEqual(legacy);
+    expect((await finish()).data.draw).toEqual(legacy);
+    expect(memory.state!.draw).toEqual(legacy);
+  });
+});

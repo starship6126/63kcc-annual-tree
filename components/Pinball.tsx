@@ -1,99 +1,29 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Ornament, Ticket } from '../lib/types';
-import { DRAW_DURATION_MS, getDrawTimeline, prepareDraw, visibleDrawWinners } from '../lib/draw-animation';
-import { DRAW_TRACK_POINTS, getDrawCameraY, getDrawCorridor, getDrawMapMetrics, shortenDrawLabel, type DrawMapMetrics } from '../lib/draw-map';
+import { advanceDrawRace, createDrawRace, getRaceCorridor, RACE_DURATION_MS, RACE_MAP, RACE_PEGS, RACE_SLOPES, RACE_TRACK_POINTS, type DrawRace, type RaceFinish } from '../lib/draw-race';
+import { shortenDrawLabel } from '../lib/draw-map';
 
-interface PinballProps { entrants: Ticket[]; winners: Ticket[]; onComplete?: () => void; autoStart?: boolean; presentation?: boolean }
+interface PinballProps {
+  entrants: Ticket[]; winners: Ticket[]; seed?: string; engineVersion?: number;
+  onComplete?: () => void; autoStart?: boolean; presentation?: boolean;
+}
 type Scene = 'ready' | 'running' | 'finished';
-type Ball = { ticket: Ticket; index: number; seed: number; x: number; y: number; vx: number; vy: number; radius: number; rotation: number; captured: number };
-type Peg = { x: number; y: number; radius: number };
-type Slope = { ax: number; ay: number; bx: number; by: number };
-type World = { width: number; height: number; ratio: number; map: DrawMapMetrics; cameraY: number; balls: Ball[]; pegs: Peg[]; slopes: Slope[]; labels: string[]; fontSize: number; fontFamily: string };
+type View = { width: number; height: number; cameraY: number; cameraX: number; scale: number; fontFamily: string };
 const PALETTE = ['#d78f80', '#e6c47e', '#a7c6ac', '#e7dec9', '#a8bdd0'];
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
-function hash(value: string) { let result = 2166136261; for (let index = 0; index < value.length; index++) result = Math.imul(result ^ value.charCodeAt(index), 16777619); return result >>> 0; }
-function createBalls(tickets: Ticket[], width: number, height: number): Ball[] {
-  const columns = Math.max(3, Math.min(10, Math.ceil(Math.sqrt(tickets.length * width / Math.max(1, height)))));
-  const radius = clamp(Math.min(width, height) * .015, 7, 12);
-  return tickets.map((ticket, index) => ({ ticket, index, seed: hash(ticket.id), x: width * .34 + ((index % columns) + .5) * width * .32 / columns,
-    y: height * .07 + Math.floor(index / columns) * radius * 2.8, vx: (hash(ticket.id) % 61) - 30, vy: 30 + index % 17,
-    radius, rotation: 0, captured: -1 }));
-}
-function resizeWorld(world: World, width: number, height: number) {
-  const old = world.map;
-  world.map = getDrawMapMetrics(width, height);
-  world.balls.forEach(ball => { ball.x *= width / old.width; ball.y *= world.map.height / old.height; ball.vx *= width / old.width; ball.vy *= world.map.height / old.height; });
-  world.width = width; world.height = height; world.fontSize = clamp(width / 95, 11, 13);
-  world.labels = world.balls.map(ball => { ball.radius = clamp(Math.min(width, height) * .015, 7, 12); return shortenDrawLabel(ball.ticket.nickname, width < 480 ? 8 : 10); });
-  world.pegs = [];
-  for (const section of [.235, .28, .565, .605, .805, .85]) {
-    for (let row = 0; row < 3; row++) {
-      const y = world.map.height * section + row * height * .055; const rail = getDrawCorridor(y, world.map);
-      const count = width < 500 ? 4 : 6;
-      for (let col = 0; col < count; col++) world.pegs.push({ x: rail.left + (col + .6 + (row % 2 ? .2 : 0)) * (rail.right - rail.left) / (count + .5), y, radius: 3.5 });
-    }
-  }
-  world.slopes = [.115, .365, .44, .675, .755].map((part, index) => {
-    const y = world.map.height * part; const rail = getDrawCorridor(y, world.map); const span = rail.right - rail.left;
-    return index % 2 ? { ax: rail.right - span * .06, ay: y, bx: rail.left + span * .3, by: y + height * .13 }
-      : { ax: rail.left + span * .06, ay: y, bx: rail.right - span * .3, by: y + height * .13 };
-  });
-}
-function bounce(ball: Ball, nx: number, ny: number, elasticity = .75) {
-  const approach = ball.vx * nx + ball.vy * ny;
-  if (approach < 0) { ball.vx -= (1 + elasticity) * approach * nx; ball.vy -= (1 + elasticity) * approach * ny; }
-}
-function stepWorld(world: World, dt: number, elapsedMs: number, revealed: readonly Ticket[]) {
-  const { width, height, balls, map, cameraY } = world;
-  const pace = map.travel / 30; const seconds = elapsedMs / 1000;
-  const gravity = clamp(height * .32, 110, 320);
-  for (const ball of balls) {
-    const capture = revealed.findIndex(ticket => ticket.id === ball.ticket.id);
-    if (capture >= 0) ball.captured = capture;
-    if (ball.captured >= 0) {
-      const goalY = Math.min(map.height - height * .16, cameraY + height * .82);
-      const lane = getDrawCorridor(goalY, map);
-      const goalX = lane.center + (ball.captured - 1) * Math.min(width * .08, 60);
-      if (elapsedMs >= DRAW_DURATION_MS) { ball.x = goalX; ball.y = goalY; ball.rotation = 0; }
-      else { ball.x += (goalX - ball.x) * Math.min(1, dt * 5); ball.y += (goalY - ball.y) * Math.min(1, dt * 5); ball.rotation *= Math.exp(-dt * 3); }
-      continue;
-    }
-    const target = Math.min(map.height - height * .46, cameraY + height * (.22 + (ball.seed % 30) / 100));
-    ball.vy += (gravity + (target - ball.y) * 1.6 - (ball.vy - pace) * .9) * dt;
-    const corridor = getDrawCorridor(ball.y, map);
-    ball.vx += ((corridor.center - ball.x) * .22 + Math.sin(seconds * 1.4 + ball.seed % 13) * 55) * dt;
-    ball.vx *= Math.exp(-dt * .25);
-    ball.vx = clamp(ball.vx, -width * .55, width * .55); ball.vy = clamp(ball.vy, -pace * .8, pace * 2.6 + 50);
-    ball.x += ball.vx * dt; ball.y += ball.vy * dt; ball.rotation += ball.vx * dt * .016;
-    const rail = getDrawCorridor(ball.y, map); const radius = ball.radius;
-    if (ball.x < rail.left + radius) { ball.x = rail.left + radius; const n = Math.hypot(1, rail.leftSlope); bounce(ball, 1 / n, -rail.leftSlope / n); }
-    if (ball.x > rail.right - radius) { ball.x = rail.right - radius; const n = Math.hypot(1, rail.rightSlope); bounce(ball, -1 / n, rail.rightSlope / n); }
-    ball.y = clamp(ball.y, radius, map.height - radius);
-    for (const peg of world.pegs) {
-      if (Math.abs(ball.y - peg.y) > radius + peg.radius) continue;
-      const dx = ball.x - peg.x; const dy = ball.y - peg.y; const distance = Math.hypot(dx, dy); const contact = radius + peg.radius;
-      if (distance > 0 && distance < contact) { const nx = dx / distance; const ny = dy / distance; ball.x = peg.x + nx * contact; ball.y = peg.y + ny * contact; bounce(ball, nx, ny, .9); ball.vx += nx * 10; }
-    }
-    for (const slope of world.slopes) {
-      if (ball.y < slope.ay - radius || ball.y > slope.by + radius) continue;
-      const sx = slope.bx - slope.ax; const sy = slope.by - slope.ay;
-      const t = clamp(((ball.x - slope.ax) * sx + (ball.y - slope.ay) * sy) / (sx * sx + sy * sy), 0, 1);
-      const px = slope.ax + sx * t; const py = slope.ay + sy * t;
-      const dx = ball.x - px; const dy = ball.y - py; const distance = Math.hypot(dx, dy);
-      if (distance > 0 && distance < radius + 3) { const nx = dx / distance; const ny = dy / distance; ball.x = px + nx * (radius + 3); ball.y = py + ny * (radius + 3); bounce(ball, nx, ny, .65); ball.vx += Math.sign(sx) * 14; }
-    }
-  }
-  for (let a = 0; a < balls.length; a++) for (let b = a + 1; b < balls.length; b++) {
-    const left = balls[a]; const right = balls[b]; if (left.captured >= 0 || right.captured >= 0) continue;
-    const dx = right.x - left.x; const dy = right.y - left.y; const distance = Math.hypot(dx, dy); const contact = left.radius + right.radius;
-    if (distance > 0 && distance < contact) { const nx = dx / distance; const ny = dy / distance; const separation = (contact - distance) / 2;
-      left.x -= nx * separation; left.y -= ny * separation; right.x += nx * separation; right.y += ny * separation;
-      const velocity = (right.vx - left.vx) * nx + (right.vy - left.vy) * ny;
-      if (velocity < 0) { left.vx += velocity * nx * .8; left.vy += velocity * ny * .8; right.vx -= velocity * nx * .8; right.vy -= velocity * ny * .8; }
-    }
-  }
+
+function snapshotDraw(entrants: Ticket[], winners: Ticket[]) {
+  const byId = new Map<string, Ticket>();
+  entrants.forEach(ticket => { if (!byId.has(ticket.id)) byId.set(ticket.id, { ...ticket }); });
+  const seen = new Set<string>();
+  const legacyWinners = winners.flatMap(winner => {
+    const ticket = byId.get(winner.id);
+    if (!ticket || seen.has(ticket.id)) return [];
+    seen.add(ticket.id); return [ticket];
+  }).slice(0, 3);
+  return { entrants: [...byId.values()], legacyWinners };
 }
 function drawStar(context: CanvasRenderingContext2D, radius: number) {
   context.beginPath();
@@ -150,158 +80,204 @@ function drawOrnament(context: CanvasRenderingContext2D, ornament: Ornament, rad
   context.fillRect(-2, -radius - 3, 4, 3);
 }
 
-function paintWorld(context: CanvasRenderingContext2D, world: World, _elapsedMs: number, motionReduced: boolean) {
-  const { width, height, map, cameraY, balls } = world;
+
+// The viewport only transforms the fixed engine world; it never changes the race.
+function paintRace(context: CanvasRenderingContext2D, race: DrawRace, tickets: Ticket[], view: View, reduced: boolean) {
+  const { width, height } = view;
+  const scale = Math.min(Math.max(width / RACE_MAP.width, Math.min(height / 850, width / 600)), height / 400);
+  const visibleHeight = height / scale; const visibleWidth = width / scale;
+  const leadY = Math.max(70, ...race.balls.map(ball => ball.y));
+  const targetY = reduced ? RACE_MAP.finishY - visibleHeight * .6 : leadY - visibleHeight * .58;
+  view.cameraY = clamp(Math.max(view.cameraY, targetY), 0, Math.max(0, RACE_MAP.height - visibleHeight));
+  view.cameraX = visibleWidth >= RACE_MAP.width ? (RACE_MAP.width - visibleWidth) / 2
+    : clamp(getRaceCorridor(Math.min(RACE_MAP.finishY, leadY)).center - visibleWidth / 2, 0, RACE_MAP.width - visibleWidth);
+  view.scale = scale;
+  const cameraY = view.cameraY;
   context.clearRect(0, 0, width, height);
-  context.save(); context.translate(0, -cameraY);
-  // The full course lives in world space. Rails, slopes and pin rooms pass upward as the camera descends.
+  context.save(); context.scale(scale, scale); context.translate(-view.cameraX, -cameraY);
   context.beginPath();
-  DRAW_TRACK_POINTS.forEach(([fraction, center, half], index) => { const x = (center - half) * width; const y = fraction * map.height; if (index === 0) context.moveTo(x, y); else context.lineTo(x, y); });
-  [...DRAW_TRACK_POINTS].reverse().forEach(([fraction, center, half]) => context.lineTo((center + half) * width, fraction * map.height));
-  context.closePath(); context.fillStyle = 'rgba(24,48,42,.58)'; context.fill();
+  RACE_TRACK_POINTS.forEach(([fraction, center, half], index) => {
+    const x = (center - half) * RACE_MAP.width; const y = fraction * RACE_MAP.height;
+    if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
+  });
+  [...RACE_TRACK_POINTS].reverse().forEach(([fraction, center, half]) => context.lineTo((center + half) * RACE_MAP.width, fraction * RACE_MAP.height));
+  context.closePath(); context.fillStyle = 'rgba(24,48,42,.64)'; context.fill();
   for (const side of [-1, 1]) {
-    context.beginPath(); DRAW_TRACK_POINTS.forEach(([fraction, center, half], index) => { const x = (center + side * half) * width; const y = fraction * map.height; if (index === 0) context.moveTo(x, y); else context.lineTo(x, y); });
+    context.beginPath();
+    RACE_TRACK_POINTS.forEach(([fraction, center, half], index) => {
+      const x = (center + side * half) * RACE_MAP.width; const y = fraction * RACE_MAP.height;
+      if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
+    });
     context.strokeStyle = '#cdb987'; context.lineWidth = 2.2; context.lineJoin = 'round'; context.stroke();
   }
-  for (const slope of world.slopes) {
-    if (slope.by < cameraY - 20 || slope.ay > cameraY + height + 20) continue;
+  for (const slope of RACE_SLOPES) {
+    if (slope.by < cameraY - 20 || slope.ay > cameraY + visibleHeight + 20) continue;
     context.beginPath(); context.moveTo(slope.ax, slope.ay); context.lineTo(slope.bx, slope.by);
-    context.strokeStyle = '#83a18e'; context.lineWidth = 5; context.lineCap = 'round'; context.stroke();
+    context.strokeStyle = '#83a18e'; context.lineWidth = slope.thickness * 2; context.lineCap = 'round'; context.stroke();
     context.beginPath(); context.arc(slope.ax, slope.ay, 5, 0, Math.PI * 2); context.fillStyle = '#cdb987'; context.fill();
   }
-  for (const peg of world.pegs) {
-    if (peg.y < cameraY - 10 || peg.y > cameraY + height + 10) continue;
+  for (const peg of RACE_PEGS) {
+    if (peg.y < cameraY - 10 || peg.y > cameraY + visibleHeight + 10) continue;
     context.beginPath(); context.arc(peg.x, peg.y, peg.radius, 0, Math.PI * 2); context.fillStyle = '#c9ad74'; context.fill();
   }
-  const finishY = map.height - height * .22; const finishRail = getDrawCorridor(finishY, map);
-  if (finishY >= cameraY && finishY < cameraY + height) {
-    const squares = 16; const block = (finishRail.right - finishRail.left) / squares;
-    for (let index = 0; index < squares; index++) { context.fillStyle = index % 2 ? '#355347' : '#e5d2a3'; context.fillRect(finishRail.left + index * block, finishY, block, 8); }
+  const goal = getRaceCorridor(RACE_MAP.finishY); const squares = 16; const block = (goal.right - goal.left) / squares;
+  for (let row = 0; row < 2; row++) for (let index = 0; index < squares; index++) {
+    context.fillStyle = (index + row) % 2 ? '#355347' : '#e5d2a3';
+    context.fillRect(goal.left + index * block, RACE_MAP.finishY + row * 7, block + .1, 7);
   }
-  for (const ball of balls) {
-    if (ball.y < cameraY - 30 || ball.y > cameraY + height + 30) continue;
-    context.save(); context.translate(ball.x, ball.y); context.rotate(motionReduced ? 0 : ball.rotation);
-    if (ball.captured >= 0) { context.beginPath(); context.arc(0, 0, ball.radius + 5, 0, Math.PI * 2); context.fillStyle = 'rgba(223,189,120,.18)'; context.fill(); context.strokeStyle = '#ead293'; context.lineWidth = 1.2; context.stroke(); }
-    drawOrnament(context, ball.ticket.ornament, ball.radius, PALETTE[ball.index % PALETTE.length]); context.restore();
+  const winnerIds = new Set(race.finishes.slice(0, 3).map(finish => finish.ticketId));
+  // Crossed balls leave the visible course after a short fade; their engine positions stay untouched.
+  const ballOpacity = (finishedAtMs: number | null) => finishedAtMs === null ? 1 : clamp(1 - (race.elapsedMs - finishedAtMs - 500) / 900, 0, 1);
+  for (const ball of race.balls) {
+    if (ball.y < cameraY - 30 || ball.y > cameraY + visibleHeight + 30) continue;
+    const opacity = ballOpacity(ball.finishedAtMs); if (opacity === 0) continue;
+    const ticket = tickets[ball.index];
+    context.save(); context.globalAlpha = opacity; context.translate(ball.x, ball.y); context.rotate(reduced ? 0 : ball.rotation);
+    if (winnerIds.has(ball.ticketId)) {
+      context.beginPath(); context.arc(0, 0, ball.radius + 5, 0, Math.PI * 2);
+      context.fillStyle = 'rgba(223,189,120,.18)'; context.fill(); context.strokeStyle = '#ead293'; context.lineWidth = 1.2; context.stroke();
+    }
+    drawOrnament(context, ticket.ornament, ball.radius, PALETTE[ball.index % PALETTE.length]); context.restore();
   }
   context.restore();
-  context.font = `500 ${world.fontSize}px ${world.fontFamily}`; context.textAlign = 'left'; context.textBaseline = 'middle';
-  for (const ball of balls) {
-    const y = ball.y - cameraY; if (y < -20 || y > height + 20) continue;
-    const name = world.labels[ball.index] || ''; const length = context.measureText(name).width;
-    let x = ball.x + ball.radius + 4; if (x + length > width - 4) x = ball.x - ball.radius - 4 - length;
+  context.font = `500 ${clamp(width / 95, 11, 13)}px ${view.fontFamily}`; context.textAlign = 'left'; context.textBaseline = 'middle';
+  for (const ball of race.balls) {
+    const y = (ball.y - cameraY) * scale; const x = (ball.x - view.cameraX) * scale;
+    if (y < -20 || y > height + 20 || x < -20 || x > width + 20) continue;
+    const opacity = ballOpacity(ball.finishedAtMs); if (opacity === 0) continue;
+    context.save(); context.globalAlpha = opacity;
+    const name = shortenDrawLabel(tickets[ball.index].nickname, width < 480 ? 8 : 10);
+    const length = context.measureText(name).width;
+    let labelX = x + ball.radius * scale + 4;
+    if (labelX + length > width - 4) labelX = x - ball.radius * scale - 4 - length;
+    labelX = clamp(labelX, 4, Math.max(4, width - length - 4));
     context.lineWidth = 3.5; context.strokeStyle = 'rgba(5,15,24,.95)'; context.lineJoin = 'round';
-    context.strokeText(name, x, y); context.fillStyle = PALETTE[ball.index % PALETTE.length]; context.fillText(name, x, y);
+    context.strokeText(name, labelX, y); context.fillStyle = PALETTE[ball.index % PALETTE.length]; context.fillText(name, labelX, y); context.restore();
   }
-  // A small whole-course map keeps off-screen participants visible without forcing every label into this view.
-  const miniWidth = clamp(width * .10, 42, 86); const miniHeight = Math.min(height * .50, miniWidth * 4.5);
+  if (RACE_MAP.finishY >= cameraY && RACE_MAP.finishY <= cameraY + visibleHeight) {
+    context.font = `500 12px ${view.fontFamily}`; context.fillStyle = '#e5d2a3'; context.textAlign = 'center';
+    context.fillText('도착선 · 먼저 도착한 3명', (goal.center - view.cameraX) * scale, (RACE_MAP.finishY - cameraY) * scale + 32);
+  }
+  // Overview markers are the same physical balls, including those outside the main camera.
+  const miniWidth = clamp(width * .08, 34, 72); const miniHeight = Math.min(height * .48, miniWidth * 4.5);
   const miniX = 8; const miniY = 10;
-  context.fillStyle = 'rgba(7,19,29,.84)'; context.fillRect(miniX - 4, miniY - 4, miniWidth + 8, miniHeight + 8);
-  const mx = (x: number) => miniX + x / width * miniWidth; const my = (y: number) => miniY + y / map.height * miniHeight;
+  context.fillStyle = 'rgba(7,19,29,.88)'; context.fillRect(miniX - 4, miniY - 4, miniWidth + 8, miniHeight + 8);
   for (const side of [-1, 1]) {
-    context.beginPath(); DRAW_TRACK_POINTS.forEach(([fraction, center, half], index) => { const x = miniX + (center + side * half) * miniWidth; const y = miniY + fraction * miniHeight; if (!index) context.moveTo(x, y); else context.lineTo(x, y); });
-    context.strokeStyle = '#778b79'; context.lineWidth = .8; context.stroke();
+    context.beginPath(); RACE_TRACK_POINTS.forEach(([fraction, center, half], index) => {
+      const x = miniX + (center + side * half) * miniWidth; const y = miniY + fraction * miniHeight;
+      if (!index) context.moveTo(x, y); else context.lineTo(x, y);
+    }); context.strokeStyle = '#778b79'; context.lineWidth = .8; context.stroke();
   }
-  balls.forEach(ball => { context.beginPath(); context.arc(mx(ball.x), my(ball.y), 1.3, 0, Math.PI * 2); context.fillStyle = PALETTE[ball.index % PALETTE.length]; context.fill(); });
-  context.strokeStyle = '#d4bc83'; context.lineWidth = 1; context.strokeRect(miniX, my(cameraY), miniWidth, height / map.height * miniHeight);
+  race.balls.forEach(ball => {
+    context.beginPath(); context.arc(miniX + ball.x / RACE_MAP.width * miniWidth, miniY + ball.y / RACE_MAP.height * miniHeight, 1.3, 0, Math.PI * 2);
+    context.fillStyle = PALETTE[ball.index % PALETTE.length]; context.fill();
+  });
+  const goalMiniY = miniY + RACE_MAP.finishY / RACE_MAP.height * miniHeight;
+  context.fillStyle = '#e5d2a3'; context.fillRect(miniX + goal.left / RACE_MAP.width * miniWidth, goalMiniY, (goal.right - goal.left) / RACE_MAP.width * miniWidth, 1.5);
+  context.strokeStyle = '#d4bc83'; context.lineWidth = 1;
+  context.strokeRect(miniX + view.cameraX / RACE_MAP.width * miniWidth, miniY + cameraY / RACE_MAP.height * miniHeight, visibleWidth / RACE_MAP.width * miniWidth, visibleHeight / RACE_MAP.height * miniHeight);
 }
 
-export default function Pinball({ entrants, winners, onComplete, autoStart = false, presentation = false }: PinballProps) {
-  const signature = JSON.stringify([entrants, winners]);
-  // Equal polling responses retain the same snapshot; a started draw keeps its original outcome.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const snapshots = useMemo(() => prepareDraw(entrants, winners), [signature]);
-  const [scene, setScene] = useState<Scene>('ready'); const [elapsedMs, setElapsedMs] = useState(0);
+export default function Pinball({ entrants, winners, seed, engineVersion, onComplete, autoStart = false, presentation = false }: PinballProps) {
+  // Freeze the ticket/seed input once. Finalized polling responses never restart or steer this replay.
+  const [snapshot] = useState(() => ({ ...snapshotDraw(entrants, seed ? [] : winners), seed, engineVersion }));
+  const seeded = Boolean(snapshot.seed); const compatible = !seeded || snapshot.engineVersion === 1;
+  const [scene, setScene] = useState<Scene>(seeded && compatible ? 'ready' : 'finished');
+  const [elapsedMs, setElapsedMs] = useState(0); const [finishes, setFinishes] = useState<RaceFinish[]>([]);
   const [reducedMotion, setReducedMotion] = useState(false);
-  const sectionRef = useRef<HTMLElement>(null);
-  const fieldRef = useRef<HTMLDivElement>(null); const canvasRef = useRef<HTMLCanvasElement>(null);
+  const sectionRef = useRef<HTMLElement>(null); const fieldRef = useRef<HTMLDivElement>(null); const canvasRef = useRef<HTMLCanvasElement>(null);
+  const raceRef = useRef<DrawRace | null>(null);
   const completionRef = useRef(onComplete); completionRef.current = onComplete;
   const startedRef = useRef(false); const completedRef = useRef(false); const startTimeRef = useRef<number | null>(null);
-  const activeSnapshot = useRef(snapshots); const motionRef = useRef(false); const wakeRef = useRef<(() => void) | null>(null);
+  const motionRef = useRef(false); const wakeRef = useRef<(() => void) | null>(null);
+  const valid = compatible && (seeded ? snapshot.entrants.length >= 3 : snapshot.legacyWinners.length > 0);
   const finish = useCallback(() => {
     if (completedRef.current) return;
-    completedRef.current = true; setElapsedMs(DRAW_DURATION_MS); setScene('finished'); completionRef.current?.();
+    completedRef.current = true; setElapsedMs(RACE_DURATION_MS); setScene('finished'); completionRef.current?.();
   }, []);
   const start = useCallback(() => {
-    if (startedRef.current || !snapshots.entrants.length || !snapshots.winners.length) return;
-    activeSnapshot.current = snapshots; startedRef.current = true; startTimeRef.current = performance.now();
-    setScene('running'); wakeRef.current?.();
-  }, [snapshots]);
+    if (startedRef.current || !snapshot.seed || snapshot.engineVersion !== 1 || snapshot.entrants.length < 3) return;
+    raceRef.current ??= createDrawRace(snapshot.entrants, snapshot.seed);
+    startedRef.current = true; startTimeRef.current = performance.now(); setScene('running'); wakeRef.current?.();
+  }, [snapshot]);
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
     const update = () => { motionRef.current = media.matches; setReducedMotion(media.matches); wakeRef.current?.(); };
-    update(); media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
+    update(); media.addEventListener('change', update); return () => media.removeEventListener('change', update);
   }, []);
-  const displayedSnapshot = startedRef.current ? activeSnapshot.current : snapshots;
   useEffect(() => {
+    if (!snapshot.seed || snapshot.engineVersion !== 1 || snapshot.entrants.length < 3) return;
     const canvas = canvasRef.current; const field = fieldRef.current; const context = canvas?.getContext('2d');
     if (!canvas || !field || !context) return;
-    let frame = 0; let previous = performance.now(); let previousTick = -1; let stopped = false;
-    const rect = field.getBoundingClientRect();
-    const world: World = { width: Math.max(1, rect.width), height: Math.max(1, rect.height), ratio: 1,
-      map: getDrawMapMetrics(Math.max(1, rect.width), Math.max(1, rect.height)), cameraY: 0, balls: createBalls(displayedSnapshot.entrants, Math.max(1, rect.width), Math.max(1, rect.height)), pegs: [], slopes: [], labels: [], fontSize: 12, fontFamily: getComputedStyle(canvas).fontFamily || 'system-ui, sans-serif' };
-    function resize() {
-      const measured = field!.getBoundingClientRect(); if (measured.width < 1 || measured.height < 1) return;
-      world.ratio = Math.min(window.devicePixelRatio || 1, 3);
-      canvas!.width = Math.round(measured.width * world.ratio); canvas!.height = Math.round(measured.height * world.ratio);
-      context!.setTransform(world.ratio, 0, 0, world.ratio, 0, 0);
-      resizeWorld(world, measured.width, measured.height);
-      sectionRef.current?.setAttribute('data-map-height', world.map.height.toFixed(2));
-      sectionRef.current?.setAttribute('data-view-height', world.height.toFixed(2));
-      wake();
-    }
+    const race = raceRef.current ??= createDrawRace(snapshot.entrants, snapshot.seed);
+    const view: View = { width: 1, height: 1, cameraY: 0, cameraX: 0, scale: 1, fontFamily: getComputedStyle(canvas).fontFamily || 'system-ui, sans-serif' };
+    let frame = 0; let stopped = false; let previousTick = -1; let previousFinishCount = -1;
     function animate(time: number) {
       frame = 0; if (stopped) return;
-      const elapsed = startTimeRef.current === null ? 0 : Math.min(DRAW_DURATION_MS, Math.max(0, time - startTimeRef.current));
-      const timeline = getDrawTimeline(elapsed); const dt = Math.min(.034, Math.max(0, (time - previous) / 1000)); previous = time;
-      const revealed = visibleDrawWinners(displayedSnapshot.winners, elapsed);
-      world.cameraY = motionRef.current ? 0 : getDrawCameraY(elapsed, world.map);
-      sectionRef.current?.setAttribute('data-camera-y', world.cameraY.toFixed(2));
-      if (startedRef.current && !completedRef.current && !motionRef.current) {
-        for (let step = 0; step < 2; step++) stepWorld(world, dt / 2, elapsed, revealed);
-      } else if (motionRef.current) {
-        // Reduced motion keeps the same suspense and disclosure times, with a static labeled field.
-        world.balls.forEach(ball => { ball.captured = revealed.findIndex(ticket => ticket.id === ball.ticket.id); });
-      }
-      paintWorld(context!, world, elapsed, motionRef.current);
+      const elapsed = startTimeRef.current === null ? 0 : clamp(time - startTimeRef.current, 0, RACE_DURATION_MS);
+      if (startedRef.current) advanceDrawRace(race, elapsed);
+      paintRace(context!, race, snapshot.entrants, view, motionRef.current);
+      sectionRef.current?.setAttribute('data-camera-y', view.cameraY.toFixed(2));
+      sectionRef.current?.setAttribute('data-race-elapsed', race.elapsedMs.toFixed(2));
+      sectionRef.current?.setAttribute('data-finish-count', String(race.finishes.length));
+      sectionRef.current?.setAttribute('data-finish-ids', JSON.stringify(race.finishes.slice(0, 3).map(item => item.ticketId)));
+      const goalScreenY = (RACE_MAP.finishY - view.cameraY) * view.scale;
+      sectionRef.current?.setAttribute('data-finish-line-y', goalScreenY.toFixed(2));
+      sectionRef.current?.setAttribute('data-finish-line-visible', String(goalScreenY >= 0 && goalScreenY <= view.height));
       const tick = Math.floor(elapsed / 100);
       if (startedRef.current && tick !== previousTick) { previousTick = tick; setElapsedMs(elapsed); }
-      if (timeline.complete && startedRef.current) { finish(); return; }
+      if (race.finishes.length !== previousFinishCount) {
+        previousFinishCount = race.finishes.length; setFinishes(race.finishes.slice(0, 3).map(item => ({ ...item })));
+      }
+      if (race.complete && startedRef.current) { finish(); return; }
       if (startedRef.current && !completedRef.current) frame = requestAnimationFrame(animate);
     }
-    function wake() { if (!stopped && !frame) { previous = performance.now(); frame = requestAnimationFrame(animate); } }
-    wakeRef.current = wake;
-    resize(); const observer = new ResizeObserver(resize); observer.observe(field);
-    window.addEventListener('resize', resize);
+    function wake() { if (!stopped && !frame) frame = requestAnimationFrame(animate); }
+    function resize() {
+      const measured = field!.getBoundingClientRect(); if (measured.width < 1 || measured.height < 1) return;
+      const ratio = Math.min(window.devicePixelRatio || 1, 3);
+      view.width = measured.width; view.height = measured.height;
+      canvas!.width = Math.round(measured.width * ratio); canvas!.height = Math.round(measured.height * ratio);
+      context!.setTransform(ratio, 0, 0, ratio, 0, 0);
+      sectionRef.current?.setAttribute('data-map-height', String(RACE_MAP.height));
+      sectionRef.current?.setAttribute('data-view-height', view.height.toFixed(2));
+      wake();
+    }
+    wakeRef.current = wake; resize();
+    const observer = new ResizeObserver(resize); observer.observe(field); window.addEventListener('resize', resize);
     return () => { stopped = true; cancelAnimationFrame(frame); observer.disconnect(); window.removeEventListener('resize', resize); if (wakeRef.current === wake) wakeRef.current = null; };
-  }, [displayedSnapshot, finish]);
+  }, [snapshot, finish]);
   useEffect(() => { if (autoStart) start(); }, [autoStart, start]);
 
-  const timeline = getDrawTimeline(elapsedMs); const results = visibleDrawWinners(displayedSnapshot.winners, elapsedMs);
-  const count = displayedSnapshot.entrants.length; const invalid = !count || !displayedSnapshot.winners.length;
-  const status = timeline.stage === 'gathering' ? '내 닉네임 공을 찾아보세요' : timeline.stage === 'mixing' ? '구불구불, 행운을 향해 내려가요' : timeline.stage === 'rally' ? '조금만 더! 행운이 가까워졌어요' : timeline.stage === 'revealing' ? '오늘의 행운이 도착하고 있어요' : '당첨을 축하해요';
+  const byId = new Map(snapshot.entrants.map(ticket => [ticket.id, ticket]));
+  const results = seeded ? finishes.flatMap(item => { const ticket = byId.get(item.ticketId); return ticket ? [{ ticket, timeMs: item.timeMs, rank: item.rank }] : []; })
+    : snapshot.legacyWinners.map((ticket, index) => ({ ticket, rank: index + 1, timeMs: null }));
+  const count = snapshot.entrants.length; const remaining = Math.max(0, Math.ceil((RACE_DURATION_MS - elapsedMs) / 1000));
+  const status = !compatible ? '지원하지 않는 추첨 기록이에요' : !seeded ? snapshot.legacyWinners.length ? '저장된 추첨 결과' : '저장된 당첨자 정보가 없어요' : scene === 'finished'
+    ? results.length >= 3 ? '먼저 도착한 세 사람, 축하해요' : '도착 결과를 확인하고 있어요'
+    : results.length ? `${results.length}명이 도착했어요` : '먼저 도착선에 닿는 세 사람은 누구일까요';
   return (
-    <section ref={sectionRef} className="kcc-pinball" data-scene={scene} data-presentation={presentation ? 'true' : undefined} aria-label="닉네임 장식 럭키드로우">
+    <section ref={sectionRef} className="kcc-pinball" data-scene={scene} data-race-mode={seeded ? 'seeded' : 'legacy'} data-presentation={presentation ? 'true' : undefined} aria-label="닉네임 장식 럭키드로우">
       <div className="kcc-pinball-layout">
         <p className="kcc-pinball-meta"><span>{count}명 참여</span><span>1인 1개</span><span>2등 3명</span></p>
-        <div className="kcc-pinball-field" ref={fieldRef}>
-          <canvas ref={canvasRef} role="img" aria-label={`${count}명의 닉네임 장식이 긴 코스를 내려가는 추첨. 왼쪽 작은 지도에서 전체 위치를 볼 수 있어요.`} />
-        </div>
+        {seeded && compatible ? <div className="kcc-pinball-field" ref={fieldRef}>
+          <canvas ref={canvasRef} role="img" aria-label={`${count}명의 닉네임 장식이 고정된 코스를 내려가요. 실제 도착선을 먼저 통과한 세 사람이 당첨돼요.`} />
+        </div> : <div className="kcc-pinball-legacy"><p>{status}</p><span>{compatible ? snapshot.legacyWinners.length ? '이전 추첨에서 저장된 당첨자를 보여드려요.' : '운영자에게 추첨 기록을 확인해 주세요.' : '이 추첨은 현재 화면에서 재생할 수 없어요.'}</span></div>}
         <div className="kcc-pinball-outcome" tabIndex={presentation ? 0 : undefined} role="region" aria-label="추첨 진행과 결과">
-          {scene === 'ready' ? <div className="kcc-pinball-start"><p>내 닉네임 공을 찾아보세요</p><button type="button" onClick={start} disabled={invalid}>{invalid ? '참여자를 기다리고 있어요' : '추첨 시작하기'}<span aria-hidden="true">↘</span></button><span>장식이 모여 세 사람의 행운을 전해요</span></div> : <>
-            <div className="kcc-pinball-progress"><p>{status}</p><output aria-label="추첨 남은 시간">{timeline.remainingSeconds}<small>초</small></output><span>{reducedMotion ? '동작을 줄인 화면' : '장식마다 닉네임을 확인해보세요'}</span><div className="kcc-pinball-progress-track" aria-hidden="true"><i style={{ width: `${Math.min(100, elapsedMs / DRAW_DURATION_MS * 100)}%` }} /></div></div>
-            {results.length > 0 && <div className="kcc-pinball-winners" aria-label="공개된 2등 당첨자">{results.map(ticket => <div className="kcc-pinball-winner" key={ticket.id}><span className="kcc-pinball-place">2등</span><strong>{ticket.nickname}</strong></div>)}</div>}
+          {scene === 'ready' ? <div className="kcc-pinball-start"><p>내 닉네임 공을 찾아보세요</p><button type="button" onClick={start} disabled={!valid}>{valid ? '추첨 시작하기' : '참여자를 기다리고 있어요'}<span aria-hidden="true">↘</span></button><span>도착선을 먼저 통과한 세 사람이 당첨돼요</span></div> : <>
+            <div className="kcc-pinball-progress"><p>{status}</p>{seeded && compatible && <><output aria-label="추첨 남은 시간">{remaining}<small>초</small></output><span>{reducedMotion ? '동작을 줄여 도착선을 보여드려요' : '각 공 옆에서 닉네임을 확인해보세요'}</span><div className="kcc-pinball-progress-track" aria-hidden="true"><i style={{ width: `${Math.min(100, elapsedMs / RACE_DURATION_MS * 100)}%` }} /></div></>}</div>
+            {results.length > 0 && <div className="kcc-pinball-winners" aria-label={seeded ? '실제 도착 순서로 정해진 2등 당첨자' : '저장된 2등 당첨자'}>{results.map(({ ticket, rank, timeMs }) => <div className="kcc-pinball-winner" key={ticket.id} data-ticket-id={ticket.id} data-finish-rank={seeded ? rank : undefined} data-finish-time={timeMs ?? undefined}><span className="kcc-pinball-place">2등{seeded ? ` · ${rank}번째 도착` : ''}</span><strong>{ticket.nickname}</strong></div>)}</div>}
           </>}
-          <details className="kcc-pinball-roster"><summary>참여 닉네임 {count}명 보기</summary><ul>{displayedSnapshot.entrants.map(ticket => <li key={ticket.id}>{ticket.nickname}</li>)}</ul></details>
+          <details className="kcc-pinball-roster"><summary>참여 닉네임 {count}명 보기</summary><ul>{snapshot.entrants.map(ticket => <li key={ticket.id}>{ticket.nickname}</li>)}</ul></details>
         </div>
       </div>
-      <div className="kcc-pinball-live" role="status" aria-live="polite">{scene === 'ready' ? '' : `${status}.${results.length ? ` 공개된 당첨자 ${results.map(ticket => ticket.nickname).join(', ')}` : ''}`}</div>
+      <div className="kcc-pinball-live" role="status" aria-live="polite">{scene === 'ready' ? '' : `${status}.${results.length ? ` 당첨자 ${results.map(({ ticket }) => ticket.nickname).join(', ')}` : ''}`}</div>
       <style>{`
         .kcc-pinball{width:100%;max-width:900px;margin:0 auto;color:#eee6d7;font-family:inherit;position:relative;min-width:0}
         .kcc-pinball *{box-sizing:border-box}.kcc-pinball-layout{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 360px auto;gap:12px}
         .kcc-pinball-meta{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;margin:0;padding:0;font-size:12px;line-height:1.5;color:#bdc2b7;font-variant-numeric:tabular-nums}
         .kcc-pinball-meta>span+span:before{content:'·';padding:0 12px;color:#7e8c86}
+        .kcc-pinball-legacy{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px;color:#eee6d7}.kcc-pinball-legacy p{font-size:clamp(20px,3vmin,32px);margin:0}.kcc-pinball-legacy span{font-size:14px;color:#a8b1a7}.kcc-pinball[data-presentation='true'] .kcc-pinball-legacy{grid-column:1;grid-row:2}
         .kcc-pinball-field{position:relative;width:100%;height:100%;min-height:0;min-width:0;overflow:hidden}
         .kcc-pinball-field canvas{display:block;width:100%;height:100%;font-family:inherit}
         .kcc-pinball-outcome{border-top:1px solid #bfa87836;padding:16px 0 0;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;display:flex;flex-direction:column;gap:16px}

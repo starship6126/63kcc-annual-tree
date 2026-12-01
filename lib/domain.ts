@@ -1,5 +1,6 @@
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { Draw, EventView, Letter, Ornament, Participant, Phase, Ticket } from './types';
+import { RACE_DURATION_MS, simulateDrawRace } from './draw-race';
 
 export const OPENS_AT = '2026-12-19T19:00:00+09:00';
 export const CLOSES_AT = '2026-12-19T22:00:00+09:00';
@@ -149,13 +150,30 @@ export function setReadingOpen(state: State, open: boolean, now = Date.now()) {
 }
 export function drawWinners(state: State, now = Date.now()): Draw {
   assertAlive(state, now);
-  if (state.draw) return state.draw;
+  if (state.draw) return isDrawDue(state, now) ? finishDraw(state, now) : state.draw;
   if (isWritingOpen(state) || !isReadingOpen(state)) throw new AppError(403, '편지 작성을 마감하고 열람을 공개한 뒤 추첨할 수 있어요.');
   const entrants = eligibleTickets(state);
   if (entrants.length < 3) throw new AppError(400, '편지를 쓴 참여자가 3명 이상이어야 추첨할 수 있어요.');
-  const shuffled = [...entrants];
-  for (let i = shuffled.length - 1; i > 0; i--) { const j = randomInt(i + 1); [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]; }
-  state.draw = { entrants, winners: shuffled.slice(0, 3), drawnAt: new Date(now).toISOString() };
+  state.draw = { entrants, winners: [], drawnAt: new Date(now).toISOString(), seed: randomBytes(16).toString('hex'), engineVersion: 1, status: 'running' };
+  return state.draw;
+}
+export function isDrawDue(state: State, now = Date.now()): boolean {
+  const draw = state.draw;
+  return !state.expired && Boolean(draw?.seed && draw.engineVersion === 1 && draw.status === 'running' && now >= Date.parse(draw.drawnAt) + RACE_DURATION_MS);
+}
+export function finishDraw(state: State, now = Date.now()): Draw {
+  assertAlive(state, now);
+  const draw = state.draw;
+  if (!draw) throw new AppError(400, '먼저 추첨을 시작해주세요.');
+  if (!draw.seed && draw.engineVersion === undefined) return draw;
+  if (!draw.seed || draw.engineVersion !== 1) throw new AppError(503, '추첨 엔진 버전을 확인할 수 없어요.');
+  if (draw.status === 'complete') return draw;
+  const deadline = Date.parse(draw.drawnAt) + RACE_DURATION_MS;
+  if (!Number.isFinite(deadline)) throw new AppError(503, '추첨 시작 시각을 확인할 수 없어요.');
+  if (now < deadline) throw new AppError(409, '공들이 결승선에 도착하는 중이에요.');
+  const result = simulateDrawRace(draw.entrants, draw.seed);
+  if (result.winners.length !== 3) throw new AppError(503, '결승선 도착 기록을 확인할 수 없어요.');
+  state.draw = { ...draw, winners: result.winners, finishes: result.finishes.slice(0, 3), status: 'complete', completedAt: new Date(now).toISOString() };
   return state.draw;
 }
 export function eventView(state: State, memberId: string | null, isAdmin: boolean, now = Date.now()): EventView {
