@@ -78,7 +78,7 @@ export default function DrawScreen({ draw, demo = false, onBack }: { draw: Draw;
       <h1 id="draw-screen-title">{demo ? '럭키드로우 체험' : '오늘 밤의 럭키드로우'}</h1>
       <button type="button" className="draw-screen-control draw-screen-expand" onClick={() => { void toggleFullscreen(); }} aria-label={fullscreen ? '전체화면 해제 · F 키' : '전체화면 확대 · F 키'}>{fullscreen ? <Minimize /> : <Expand />}<span>{fullscreen ? '확대 해제' : '화면 확대'}</span></button>
     </header>
-    {demo ? <p className="draw-screen-note">가상 닉네임으로 보는 체험이며 실제 추첨에는 영향을 주지 않아요.</p> : null}
+    {demo ? <p className="draw-screen-note">가상 닉네임 체험 · 실제 추첨에는 영향이 없어요</p> : null}
     <section className="draw-screen-content" aria-label="참여자 장식 핀볼 추첨"><Pinball key={draw.drawnAt} entrants={draw.entrants} winners={draw.winners} autoStart presentation /></section>
   </main>;
 }
