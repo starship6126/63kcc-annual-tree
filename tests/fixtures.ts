@@ -15,6 +15,6 @@ export function fixture(count = 4): State {
 
 export function write(state: State, author = 0, recipient: number | null = null, body = '따뜻한 연말 보내세요') {
   return saveLetter(state, state.participants[author].id, {
-    body, ornament: 'star', recipientId: recipient === null ? null : state.participants[recipient].id,
+    body, ornament: 'star', recipientId: recipient === null ? null : state.participants[recipient].id, operatorConsent: recipient !== null,
   }, undefined, OPEN);
 }

@@ -8,8 +8,8 @@ export const ORNAMENTS: Ornament[] = ['bauble', 'star', 'heart', 'gift', 'bell',
 export interface Member extends Participant { codeHash: string; nicknameKey: string; ticketId: string }
 export interface StoredLetter extends Letter { authorId: string }
 export interface State {
-  revision: number; revealedAt: string | null; expired: boolean;
-  codes: { hash: string; claimedBy: string | null }[];
+  revision: number; revealedAt: string | null; expired: boolean; writingOpen?: boolean; readingOpen?: boolean;
+  codes: { hash: string; claimedBy: string | null; id?: string; encryptedCode?: string; createdAt?: string }[];
   participants: Member[]; letters: StoredLetter[]; draw: Draw | null;
   attempts: { key: string; count: number; until: number }[];
 }
@@ -17,29 +17,36 @@ export class AppError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 export function initialState(): State {
-  return { revision: 0, revealedAt: null, expired: false, codes: [], participants: [], letters: [], draw: null, attempts: [] };
+  return { revision: 0, revealedAt: null, expired: false, writingOpen: true, readingOpen: false, codes: [], participants: [], letters: [], draw: null, attempts: [] };
 }
-export function expiresAt(state: State): number | null {
-  return state.revealedAt ? Date.parse(state.revealedAt) + RETENTION_MS : null;
+export function expiresAt(_state: State): number | null {
+  return null;
 }
-export function phase(state: State, now = Date.now()): Phase {
-  const expires = expiresAt(state);
-  if (state.expired || (expires !== null && now >= expires)) return 'expired';
-  if (state.revealedAt) return 'revealed';
-  if (now >= Date.parse(CLOSES_AT)) return 'closed';
-  if (now >= Date.parse(OPENS_AT)) return 'writing';
-  return 'upcoming';
+export function isWritingOpen(state: State): boolean {
+  return !state.expired && (state.writingOpen ?? true);
 }
-export function purgeExpired(state: State, now = Date.now()): boolean {
-  if (state.expired || phase(state, now) !== 'expired') return false;
+export function isReadingOpen(state: State): boolean {
+  return !state.expired && (state.readingOpen ?? Boolean(state.revealedAt));
+}
+export function phase(state: State, _now = Date.now()): Phase {
+  if (state.expired) return 'expired';
+  if (isReadingOpen(state)) return 'revealed';
+  return isWritingOpen(state) ? 'writing' : 'closed';
+}
+/** Compatibility hook: elapsed time never deletes an event. */
+export function purgeExpired(_state: State, _now = Date.now()): boolean {
+  return false;
+}
+export function eraseEvent(state: State) {
   state.participants = []; state.codes = []; state.letters = []; state.draw = null; state.attempts = []; state.expired = true;
-  return true;
+  state.writingOpen = false; state.readingOpen = false;
 }
-export function assertAlive(state: State, now = Date.now()) {
-  if (phase(state, now) === 'expired') throw new AppError(410, '편지 열람 기간이 끝났어요. 참여정보와 편지는 삭제되었습니다.');
+export function assertAlive(state: State, _now = Date.now()) {
+  if (state.expired) throw new AppError(410, '행사가 종료되어 참여정보와 편지를 확인할 수 없어요.');
 }
 export function assertWriting(state: State, now = Date.now()) {
-  if (phase(state, now) !== 'writing') throw new AppError(403, '편지는 12월 19일 19:00부터 22:00까지 작성할 수 있어요.');
+  assertAlive(state, now);
+  if (!isWritingOpen(state)) throw new AppError(403, '현재 편지 작성이 마감되어 있어요. 운영진이 다시 열면 작성할 수 있어요.');
 }
 export function normalText(value: unknown, name: string, min: number, max: number): string {
   if (typeof value !== 'string') throw new AppError(400, `${name}을 입력해주세요.`);
@@ -76,7 +83,8 @@ export function letterInput(state: State, input: Record<string, unknown>) {
   if (!ORNAMENTS.includes(input.ornament as Ornament)) throw new AppError(400, '트리 장식을 선택해주세요.');
   const recipientId = input.recipientId === null || input.recipientId === undefined ? null : input.recipientId;
   if (recipientId !== null && (typeof recipientId !== 'string' || !state.participants.some(p => p.id === recipientId))) throw new AppError(400, '받는 사람을 다시 선택해주세요.');
-  return { body, ornament: input.ornament as Ornament, recipientId: recipientId as string | null };
+  if (recipientId !== null && input.operatorConsent !== true) throw new AppError(400, '개인편지는 수신자와 운영진이 내용을 확인할 수 있다는 안내에 동의해주세요.');
+  return { body, ornament: input.ornament as Ornament, recipientId: recipientId as string | null, operatorReadable: recipientId !== null ? true : undefined };
 }
 export function saveLetter(state: State, memberId: string, input: Record<string, unknown>, id?: string, now = Date.now()): StoredLetter {
   assertWriting(state, now); memberFor(state, memberId);
@@ -98,7 +106,10 @@ export function removeLetter(state: State, memberId: string, id: string, now = D
 }
 export function safeLetter(letter: StoredLetter, state: State, owner: boolean): Letter {
   const value: Letter = { id: letter.id, body: letter.body, ornament: letter.ornament, recipientId: letter.recipientId ? 'private' : null, createdAt: letter.createdAt };
-  if (owner) { value.recipientId = letter.recipientId; value.recipientName = state.participants.find(p => p.id === letter.recipientId)?.realName; value.hidden = letter.hidden; }
+  if (letter.recipientId !== null) value.operatorReadable = letter.operatorReadable === true;
+  if (owner) {
+    value.recipientId = letter.recipientId; value.recipientName = state.participants.find(p => p.id === letter.recipientId)?.realName; value.hidden = letter.hidden;
+  }
   return value;
 }
 export function getLetter(state: State, memberId: string, id: string, now = Date.now()): Letter {
@@ -123,14 +134,23 @@ export function eligibleTickets(state: State): Ticket[] {
 }
 export function reveal(state: State, now = Date.now()) {
   assertAlive(state, now);
-  if (now < Date.parse(CLOSES_AT)) throw new AppError(403, '22시 작성 마감 후 공개할 수 있어요.');
+  state.readingOpen = true; state.writingOpen = false;
   if (!state.revealedAt) state.revealedAt = new Date(now).toISOString();
-  return { revealedAt: state.revealedAt, expiresAt: new Date(expiresAt(state)!).toISOString() };
+  return { revealedAt: state.revealedAt, expiresAt: null };
+}
+export function setWritingOpen(state: State, open: boolean, now = Date.now()) {
+  assertAlive(state, now); state.writingOpen = open;
+  return { writingOpen: isWritingOpen(state), readingOpen: isReadingOpen(state) };
+}
+export function setReadingOpen(state: State, open: boolean, now = Date.now()) {
+  assertAlive(state, now);
+  if (open) reveal(state, now); else state.readingOpen = false;
+  return { writingOpen: isWritingOpen(state), readingOpen: isReadingOpen(state) };
 }
 export function drawWinners(state: State, now = Date.now()): Draw {
   assertAlive(state, now);
-  if (phase(state, now) !== 'revealed') throw new AppError(403, '편지를 공개한 뒤 추첨할 수 있어요.');
   if (state.draw) return state.draw;
+  if (isWritingOpen(state) || !isReadingOpen(state)) throw new AppError(403, '편지 작성을 마감하고 열람을 공개한 뒤 추첨할 수 있어요.');
   const entrants = eligibleTickets(state);
   if (entrants.length < 3) throw new AppError(400, '편지를 쓴 참여자가 3명 이상이어야 추첨할 수 있어요.');
   const shuffled = [...entrants];
@@ -142,9 +162,8 @@ export function eventView(state: State, memberId: string | null, isAdmin: boolea
   const currentPhase = phase(state, now);
   const alive = currentPhase !== 'expired';
   const letters = alive ? state.letters.filter(l => !l.hidden) : [];
-  const expiration = expiresAt(state);
-  return { phase: currentPhase, opensAt: OPENS_AT, closesAt: CLOSES_AT, revealedAt: state.revealedAt,
-    expiresAt: expiration ? new Date(expiration).toISOString() : null,
+  return { phase: currentPhase, writingOpen: isWritingOpen(state), readingOpen: isReadingOpen(state), opensAt: OPENS_AT, closesAt: CLOSES_AT, revealedAt: state.revealedAt,
+    expiresAt: null,
     stats: { letters: letters.length, participants: alive ? state.participants.length : 0, eligible: alive ? eligibleTickets(state).length : 0 },
     ornaments: letters.map(l => ({ id: l.id, ornament: l.ornament })),
     me: alive ? safeMember(state.participants.find(p => p.id === memberId)) : null, isAdmin, draw: alive ? state.draw : null };

@@ -1,13 +1,5 @@
-import { sleep } from 'workflow';
-export async function retireEvent(at: string) {
+// Kept as a harmless compatibility target for an older scheduled workflow.
+export async function retireEvent(_at: string) {
   'use workflow';
-  await sleep(new Date(at));
-  await eraseEvent();
-}
-async function eraseEvent() {
-  'use step';
-  const { transact } = await import('../lib/store');
-  const { purgeExpired } = await import('../lib/domain');
-  await transact(state => { purgeExpired(state); });
-  console.info('Event retention cleanup completed');
+  return { automaticCleanup: false };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CLOSE, OPEN, fixture, write } from './fixtures';
-import { RETENTION_MS, drawWinners, initialState, register, reveal, type State } from '../lib/domain';
+import { RETENTION_MS, drawWinners, eraseEvent, initialState, register, reveal, type State } from '../lib/domain';
 
 const mocked = vi.hoisted(() => ({
   get: vi.fn(), put: vi.fn(),
@@ -122,26 +122,37 @@ describe('storage compare-and-swap acceptance', () => {
   });
 });
 
-describe('durable expiration and provider adapter', () => {
+describe('manual retention and provider adapter', () => {
   it('reads a live snapshot without writing', async () => {
     const memory = memoryAdapter(fixture());
     expect((await readState(memory.adapter, OPEN)).participants).toHaveLength(4);
     expect(memory.writes).toBe(0);
   });
 
-  it('persists cleanup during a read at the exact expiration boundary', async () => {
+  it('preserves a revealed snapshot without writes when the former expiration boundary passes', async () => {
     const state = fixture(); write(state, 0, 1); reveal(state, CLOSE);
     const memory = memoryAdapter(state);
     const result = await readState(memory.adapter, CLOSE + RETENTION_MS);
-    expect(result.expired).toBe(true); expect(result.participants).toEqual([]); expect(result.codes).toEqual([]); expect(result.letters).toEqual([]);
-    expect(memory.state).toEqual(result); expect(memory.writes).toBe(1);
+    expect(result).toEqual(state);
+    expect(result.expired).toBe(false); expect(result.participants).toHaveLength(4); expect(result.codes).toHaveLength(4); expect(result.letters).toHaveLength(1);
+    expect(memory.state).toEqual(result); expect(memory.writes).toBe(0);
   });
 
-  it('purges before a successful transaction sees expired personal state', async () => {
+  it('does not erase personal state before a transaction merely because time has passed', async () => {
     const state = fixture(); write(state); reveal(state, CLOSE);
     const memory = memoryAdapter(state);
-    expect(await transact(s => ({ count: s.participants.length, expired: s.expired }), memory.adapter, CLOSE + RETENTION_MS)).toEqual({ count: 0, expired: true });
-    expect(memory.state.letters).toEqual([]);
+    expect(await transact(s => ({ count: s.participants.length, expired: s.expired }), memory.adapter, CLOSE + RETENTION_MS)).toEqual({ count: 4, expired: false });
+    expect(memory.state.letters).toHaveLength(1);
+  });
+
+  it('durably clears event data through an explicit erase transaction and keeps reads side-effect free', async () => {
+    const state = fixture(); for (let index = 0; index < 3; index++) write(state, index);
+    reveal(state, CLOSE); drawWinners(state, CLOSE);
+    const memory = memoryAdapter(state);
+    await transact(eraseEvent, memory.adapter, OPEN);
+    expect(memory.writes).toBe(1);
+    expect(await readState(memory.adapter, CLOSE + RETENTION_MS)).toMatchObject({ expired: true, writingOpen: false, readingOpen: false, participants: [], codes: [], letters: [], draw: null, attempts: [] });
+    expect(memory.writes).toBe(1);
   });
 
   it('initializes empty storage and disables the provider read cache', async () => {

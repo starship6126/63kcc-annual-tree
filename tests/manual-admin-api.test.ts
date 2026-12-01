@@ -1,0 +1,173 @@
+import { NextRequest } from 'next/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { State } from '../lib/domain';
+import { initialState } from '../lib/domain';
+import { signSession } from '../lib/security';
+import { fixture, write } from './fixtures';
+
+const memory = vi.hoisted(() => ({ state: null as State | null, version: 0, writes: 0, scheduled: vi.fn() }));
+vi.mock('../lib/store', async importOriginal => {
+  const store = await importOriginal<typeof import('../lib/store')>();
+  const adapter = {
+    async read() { return { state: structuredClone(memory.state!), etag: String(memory.version) }; },
+    async write(state: State, etag: string | null) {
+      if (etag !== String(memory.version)) throw new Error('Precondition failed');
+      memory.state = structuredClone(state); memory.version++; memory.writes++;
+    },
+  };
+  return { readState: () => store.readState(adapter), transact: (fn: (state: State) => unknown) => store.transact(fn, adapter) };
+});
+vi.mock('workflow/api', () => ({ start: memory.scheduled }));
+vi.mock('../workflows/retire-event', () => ({ retireEvent: vi.fn() }));
+import { GET } from '../app/api/[...path]/route';
+
+const HOST = 'https://kcc.example';
+const operator = () => `kcc_admin=${signSession('operator', 'admin')}`;
+const attendee = (index = 0) => `kcc_member=${signSession(memory.state!.participants[index].id, 'member')}`;
+async function request(path: string, options: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; cookie?: string; input?: unknown; origin?: string | null; authorization?: string } = {}) {
+  const method = options.method || 'GET';
+  const headers: Record<string, string> = {};
+  if (options.cookie) headers.cookie = options.cookie;
+  if (options.authorization) headers.authorization = options.authorization;
+  if (method !== 'GET' && options.origin !== null) headers.origin = options.origin || HOST;
+  const req = new NextRequest(`${HOST}/api/${path}`, { method, headers, ...(method !== 'GET' ? { body: JSON.stringify(options.input ?? {}) } : {}) });
+  const response = await GET(req, { params: Promise.resolve({ path: path.split('?')[0].split('/') }) });
+  return { status: response.status, body: await response.json(), response };
+}
+const settings = (input: unknown) => request('admin/settings', { method: 'PATCH', cookie: operator(), input });
+const letter = (body: string, extra: Record<string, unknown> = {}) => request('letters', { method: 'POST', cookie: attendee(), input: { body, ornament: 'heart', ...extra } });
+
+beforeEach(() => {
+  vi.stubEnv('SESSION_SECRET', 'manual-api-test-only-secret-at-least-32-characters');
+  vi.stubEnv('ADMIN_KEY', 'disposable-operator-key'); vi.stubEnv('CRON_SECRET', 'disposable-cron-key');
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-01T10:00:00Z'));
+  memory.state = fixture(); memory.version = 0; memory.writes = 0; memory.scheduled.mockClear();
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+describe('manual organizer controls through actual route transactions', () => {
+  it('starts writing now on December 1 with no expiration deadline', async () => {
+    const event = await request('event');
+    expect(event.status).toBe(200);
+    expect(event.body).toMatchObject({ phase: 'writing', writingOpen: true, readingOpen: false, expiresAt: null });
+    expect((await letter('지금남기는편지')).status).toBe(201);
+  });
+
+  it('denies unauthorized, member and cross-origin settings writes without changing stored state', async () => {
+    const before = structuredClone(memory.state);
+    for (const cookie of [undefined, attendee()]) expect((await request('admin/settings', { method: 'PATCH', cookie, input: { writingOpen: false } })).status).toBe(401);
+    for (const origin of [null, 'https://attacker.example']) expect((await request('admin/settings', { method: 'PATCH', cookie: operator(), origin, input: { writingOpen: false } })).status).toBe(403);
+    expect(memory.state).toEqual(before); expect(memory.writes).toBe(0);
+  });
+
+  it('requires an explicit boolean setting instead of accepting empty or coerced values', async () => {
+    for (const input of [{}, { writingOpen: 'false' }, { readingOpen: 0 }, { writingOpen: false, readingOpen: null }]) expect((await settings(input)).status).toBe(400);
+    expect(memory.writes).toBe(0); expect(memory.state!.writingOpen).toBe(true);
+  });
+
+  it('binds writing close/reopen and reading open to letter creation and inbox permissions', async () => {
+    expect((await settings({ writingOpen: false })).body.event.writingOpen).toBe(false);
+    expect((await letter('닫혔을때시도')).status).toBe(403);
+    expect((await settings({ writingOpen: true })).status).toBe(200);
+    const publicLetter = await letter('전체공개본문'); expect(publicLetter.status).toBe(201);
+    const privateLetter = await letter('지정수신자본문', { recipientId: memory.state!.participants[1].id, operatorConsent: true });
+    expect(privateLetter.status).toBe(201);
+    const opened = await settings({ readingOpen: true });
+    expect(opened.body.event).toMatchObject({ writingOpen: false, readingOpen: true, phase: 'revealed', expiresAt: null });
+    expect((await request('letters?mode=public', { cookie: attendee(2) })).body.letters.map((entry: { body: string }) => entry.body)).toEqual(['전체공개본문']);
+    expect((await request('letters?mode=inbox', { cookie: attendee(1) })).body.letters.map((entry: { body: string }) => entry.body)).toEqual(['지정수신자본문']);
+    expect((await letter('공개후작성차단')).status).toBe(403);
+  });
+
+  it('closes recipient/public reading while keeping the author preview available', async () => {
+    const privateLetter = write(memory.state!, 0, 1); write(memory.state!, 0);
+    await settings({ readingOpen: true });
+    const timestamp = memory.state!.revealedAt;
+    const closed = await settings({ readingOpen: false });
+    expect(closed.body.event).toMatchObject({ phase: 'closed', readingOpen: false });
+    expect(memory.state!.revealedAt).toBe(timestamp);
+    expect((await request('letters?mode=public', { cookie: attendee(2) })).body.letters).toEqual([]);
+    expect((await request('letters?mode=public', { cookie: operator() })).body.letters).toEqual([]);
+    expect((await request(`letters/${privateLetter.id}`, { cookie: attendee(1) })).status).toBe(403);
+    expect((await request(`letters/${privateLetter.id}`, { cookie: attendee() })).status).toBe(200);
+  });
+
+  it('reopens writing independently but blocks a new draw until writing is closed again', async () => {
+    for (let index = 0; index < 3; index++) write(memory.state!, index);
+    await settings({ readingOpen: true });
+    expect((await settings({ writingOpen: true })).body.event).toMatchObject({ phase: 'revealed', writingOpen: true, readingOpen: true });
+    expect((await request('admin/draw', { method: 'POST', cookie: operator() })).status).toBe(403);
+    expect((await letter('추가작성가능')).status).toBe(201);
+    await settings({ writingOpen: false });
+    const drawn = await request('admin/draw', { method: 'POST', cookie: operator() }); expect(drawn.status).toBe(200);
+    await settings({ writingOpen: true, readingOpen: false });
+    expect((await request('admin/draw', { method: 'POST', cookie: operator() })).body).toEqual(drawn.body);
+  });
+
+  it('reveals without a calendar gate or cleanup schedule and keeps data after the former deadline', async () => {
+    write(memory.state!);
+    const revealed = await request('admin/reveal', { method: 'POST', cookie: operator() });
+    expect(revealed.status).toBe(200); expect(revealed.body.expiresAt).toBeNull();
+    expect(memory.scheduled).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date('2027-12-01T10:00:00Z'));
+    const event = await request('event');
+    expect(event.body).toMatchObject({ phase: 'revealed', readingOpen: true, expiresAt: null, stats: { letters: 1, participants: 4 } });
+    const cleanup = await request('cron/cleanup', { authorization: 'Bearer disposable-cron-key' });
+    expect(cleanup.body).toEqual({ ok: true, automaticCleanup: false }); expect(memory.state!.letters).toHaveLength(1);
+  });
+
+  it('recovers issued codes and used identity after refresh, and deletes only unused codes through DELETE', async () => {
+    memory.state = initialState();
+    const issued = await request('admin/codes', { method: 'POST', cookie: operator(), input: { count: 3 } });
+    expect(issued.status).toBe(200); expect(issued.body.codes.every((code: string) => code.length === 5)).toBe(true);
+    const [usedCode, unusedCode] = issued.body.codes;
+    const joined = await request('auth', { method: 'POST', input: { code: usedCode, realName: '김참여', nickname: '따뜻한별' } });
+    expect(joined.status).toBe(200);
+    const first = await request('admin', { cookie: operator() }); const refreshed = await request('admin', { cookie: operator() });
+    expect(refreshed.body.participationCodes).toEqual(first.body.participationCodes);
+    expect(first.body.participationCodes.find((code: { code: string }) => code.code === usedCode)).toMatchObject({ used: true, realName: '김참여', nickname: '따뜻한별' });
+    expect((await request('admin/codes', { method: 'DELETE' })).status).toBe(401);
+    const deleted = await request('admin/codes', { method: 'DELETE', cookie: operator() });
+    expect(deleted.body).toEqual({ deleted: 2, protected: 1 });
+    expect((await request('admin', { cookie: operator() })).body.codeStats).toEqual({ total: 1, claimed: 1, available: 0 });
+    expect((await request('auth', { method: 'POST', input: { code: usedCode } })).body.me.id).toBe(joined.body.me.id);
+    expect((await request('auth', { method: 'POST', input: { code: unusedCode } })).status).toBe(401);
+  });
+
+  it('requires operator authentication, origin and exact confirmation before erasing all event data', async () => {
+    write(memory.state!, 0, 1); const participantCookie = attendee();
+    const before = structuredClone(memory.state);
+    for (const cookie of [undefined, participantCookie]) expect((await request('admin/data', { method: 'DELETE', cookie, input: { confirm: '전체 자료 삭제' } })).status).toBe(401);
+    expect((await request('admin/data', { method: 'DELETE', cookie: operator(), origin: 'https://attacker.example', input: { confirm: '전체 자료 삭제' } })).status).toBe(403);
+    for (const confirm of [undefined, true, '삭제', '전체 자료 삭제 ']) expect((await request('admin/data', { method: 'DELETE', cookie: operator(), input: { confirm } })).status).toBe(400);
+    expect(memory.state).toEqual(before);
+    expect((await request('admin/data', { method: 'DELETE', cookie: operator(), input: { confirm: '전체 자료 삭제' } })).status).toBe(200);
+    expect(memory.state).toMatchObject({ expired: true, writingOpen: false, readingOpen: false, participants: [], codes: [], letters: [], draw: null, attempts: [] });
+    const admin = await request('admin', { cookie: operator() });
+    expect(admin.body).toMatchObject({ event: { phase: 'expired', expiresAt: null }, codeStats: { total: 0, claimed: 0, available: 0 }, participationCodes: [], participants: [], letters: [] });
+    expect((await request('letters?mode=mine', { cookie: participantCookie })).status).toBe(410);
+  });
+
+  it('admits private operator access only after explicit consent and protects legacy private bodies', async () => {
+    const recipientId = memory.state!.participants[1].id;
+    expect((await letter('미동의개인본문', { recipientId, operatorConsent: false })).status).toBe(400);
+    const consented = await letter('운영진동의개인본문', { recipientId, operatorConsent: true }); expect(consented.status).toBe(201);
+    const legacy = write(memory.state!, 0, 1, '기존보호개인본문'); delete legacy.operatorReadable;
+    await letter('공개전전체본문');
+    const admin = await request('admin', { cookie: operator() });
+    expect(admin.body.letters.find((entry: { id: string }) => entry.id === consented.body.letter.id).body).toBe('운영진동의개인본문');
+    expect(admin.body.letters.find((entry: { id: string }) => entry.id === legacy.id).body).toBe('');
+    expect(admin.body.letters.some((entry: { body: string }) => entry.body === '공개전전체본문')).toBe(false);
+    expect((await request(`letters/${consented.body.letter.id}`, { cookie: attendee(1) })).status).toBe(403);
+    expect((await request('letters?mode=public', { cookie: operator() })).body.letters).toEqual([]);
+  });
+
+  it('keeps public event metadata free of credentials, real names and private body/mapping fields', async () => {
+    const issued = await request('admin/codes', { method: 'POST', cookie: operator(), input: { count: 2 } });
+    await letter('공개금지개인본문', { recipientId: memory.state!.participants[1].id, operatorConsent: true });
+    const event = await request('event'); const serialized = JSON.stringify(event.body);
+    expect(event.body.me).toBeNull();
+    for (const key of ['participationCodes', 'codeStats', 'codes', 'claimedBy', 'encryptedCode', 'codeHash', 'authorId', 'recipientId', 'operatorReadable']) expect(event.body).not.toHaveProperty(key);
+    for (const text of [...issued.body.codes, '실명0', '실명1', '별명0', '공개금지개인본문', 'claimedBy', 'codeHash', 'authorId', 'recipientId', 'operatorReadable']) expect(serialized).not.toContain(text);
+  });
+});

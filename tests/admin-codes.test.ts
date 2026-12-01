@@ -1,8 +1,8 @@
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initialState, RETENTION_MS, reveal, type State } from '../lib/domain';
+import { eraseEvent, initialState, type State } from '../lib/domain';
 import * as security from '../lib/security';
-import { CLOSE, OPEN } from './fixtures';
+import { OPEN } from './fixtures';
 
 const memory = vi.hoisted(() => ({ state: null as State | null, version: 0, writes: 0, conflicts: 0 }));
 vi.mock('../lib/store', async importOriginal => {
@@ -18,8 +18,6 @@ vi.mock('../lib/store', async importOriginal => {
   };
   return { readState: () => store.readState(adapter), transact: (fn: (state: State) => unknown) => store.transact(fn, adapter) };
 });
-vi.mock('workflow/api', () => ({ start: vi.fn() }));
-vi.mock('../workflows/retire-event', () => ({ retireEvent: vi.fn() }));
 
 import { GET } from '../app/api/[...path]/route';
 
@@ -59,21 +57,26 @@ describe('organizer participation-code preregistration', () => {
     expect(memory.state!.codes).toEqual([]); expect(memory.writes).toBe(0);
   });
 
-  it('preregisters 50 usable, distinct codes before the party and persists only their hashes', async () => {
+  it('preregisters 50 mixed five-character codes and recovers their encrypted inventory after a refresh', async () => {
     const generated = await generate();
     expect(generated.res.status).toBe(200); expect(generated.data.codes).toHaveLength(50);
     expect(new Set(generated.data.codes).size).toBe(50);
+    expect(generated.data.codes.every((code: string) => /^(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{5}$/.test(code))).toBe(true);
     const stored = memory.state!;
     expect(stored.codes).toHaveLength(50); expect(stored.participants).toEqual([]);
     expect(stored.codes.every(code => code.claimedBy === null)).toBe(true);
     const serialized = JSON.stringify(stored);
     for (const code of generated.data.codes as string[]) {
       expect(stored.codes.some(record => record.hash === security.digest(security.normalizeCode(code)))).toBe(true);
-      expect(serialized).not.toContain(code); expect(serialized).not.toContain(security.normalizeCode(code));
+      expect(serialized).not.toContain(JSON.stringify(code));
+      expect(stored.codes.find(record => record.hash === security.digest(code))?.encryptedCode).toBeTruthy();
     }
     const inventory = await request('admin', { cookie: operator() });
     expect(inventory.data.codeStats).toEqual({ total: 50, claimed: 0, available: 50 });
-    expect(inventory.data.event.phase).toBe('upcoming');
+    expect(inventory.data.event.phase).toBe('writing');
+    expect(inventory.data.participationCodes.map((record: { code: string }) => record.code)).toEqual(generated.data.codes);
+    expect(inventory.data.participationCodes.every((record: { used: boolean; realName: string | null; nickname: string | null }) => !record.used && record.realName === null && record.nickname === null)).toBe(true);
+    expect((await request('admin', { cookie: operator() })).data.participationCodes).toEqual(inventory.data.participationCodes);
     expect(Object.keys(inventory.data)).not.toContain('codes');
   });
 
@@ -90,15 +93,19 @@ describe('organizer participation-code preregistration', () => {
     expect((await request('admin', { cookie: operator() })).data.codeStats).toEqual(afterJoin.data.codeStats);
     expect(memory.state!.participants).toHaveLength(1);
     const adminText = JSON.stringify(afterJoin.data);
-    for (const secret of [code, security.digest(security.normalizeCode(code)), '김참여', joined.data.me.id, 'claimedBy', 'codeHash']) expect(adminText).not.toContain(secret);
+    expect(afterJoin.data.participationCodes[0]).toMatchObject({ code, used: true, realName: '김참여', nickname: '겨울별', legacy: false });
+    expect(afterJoin.data.participants[0]).toMatchObject({ realName: '김참여', nickname: '겨울별' });
+    for (const secret of [security.digest(security.normalizeCode(code)), joined.data.me.id, 'claimedBy', 'codeHash', 'encryptedCode']) expect(adminText).not.toContain(secret);
   });
 
   it('never adds code inventory or credentials to public event responses', async () => {
     const generated = await generate(2);
+    await request('auth', { method: 'POST', input: { code: generated.data.codes[0], realName: '공개금지실명', nickname: '공개금지별명' } });
     const event = await request('event');
     expect(event.res.status).toBe(200);
-    for (const key of ['codeStats', 'codes', 'claimedBy', 'codeHash']) expect(event.data).not.toHaveProperty(key);
+    for (const key of ['codeStats', 'participationCodes', 'codes', 'claimedBy', 'codeHash', 'encryptedCode']) expect(event.data).not.toHaveProperty(key);
     const serialized = JSON.stringify(event.data);
+    expect(serialized).not.toContain('공개금지실명'); expect(serialized).not.toContain('공개금지별명');
     for (const code of generated.data.codes as string[]) {
       expect(serialized).not.toContain(code); expect(serialized).not.toContain(security.digest(security.normalizeCode(code)));
     }
@@ -111,7 +118,7 @@ describe('organizer participation-code preregistration', () => {
   });
 
   it('skips collisions against both existing codes and codes being generated in the same batch', async () => {
-    const old = '0000-0000-0000-0001'; const first = '0000-0000-0000-0002'; const second = '0000-0000-0000-0003';
+    const old = 'A1B2C'; const first = 'D3E4F'; const second = 'G5H6J';
     memory.state!.codes.push({ hash: security.digest(security.normalizeCode(old)), claimedBy: null });
     vi.spyOn(security, 'newCode').mockReturnValueOnce(old).mockReturnValueOnce(first).mockReturnValueOnce(first).mockReturnValueOnce(second);
     const generated = await generate(2);
@@ -120,7 +127,7 @@ describe('organizer participation-code preregistration', () => {
   });
 
   it('does not commit a partial batch if cryptographic code generation repeatedly collides', async () => {
-    const old = '0000-0000-0000-0001'; const fresh = '0000-0000-0000-0002';
+    const old = 'A1B2C'; const fresh = 'D3E4F';
     memory.state!.codes.push({ hash: security.digest(security.normalizeCode(old)), claimedBy: null });
     const before = structuredClone(memory.state);
     const generator = vi.spyOn(security, 'newCode').mockReturnValue(old).mockReturnValueOnce(fresh);
@@ -131,21 +138,27 @@ describe('organizer participation-code preregistration', () => {
   });
 
   it('returns only the batch that was committed after a concurrent storage conflict', async () => {
-    const rejected = '0000-0000-0000-0001'; const committed = '0000-0000-0000-0002';
+    const rejected = 'A1B2C'; const committed = 'D3E4F';
     vi.spyOn(security, 'newCode').mockReturnValueOnce(rejected).mockReturnValueOnce(committed);
     memory.conflicts = 1;
     const generated = await generate(1);
     expect(generated.res.status).toBe(200); expect(generated.data.codes).toEqual([committed]);
     expect(memory.writes).toBe(2);
-    expect(memory.state!.codes).toEqual([{ hash: security.digest(security.normalizeCode(committed)), claimedBy: null }]);
+    expect(memory.state!.codes).toHaveLength(1);
+    expect(memory.state!.codes[0]).toMatchObject({ hash: security.digest(committed), claimedBy: null, createdAt: new Date(Date.now()).toISOString() });
+    expect(security.decryptCode(memory.state!.codes[0].encryptedCode!)).toBe(committed);
+    expect((await request('admin', { cookie: operator() })).data.participationCodes[0].code).toBe(committed);
   });
 
-  it('reports zero inventory and refuses to generate more codes at the retention deadline', async () => {
-    await generate(3); reveal(memory.state!, CLOSE);
-    vi.setSystemTime(CLOSE + RETENTION_MS);
+  it('retains inventory across calendar dates and reports zero inventory after manual data erasure', async () => {
+    await generate(3);
+    vi.setSystemTime(Date.parse('2027-01-01T12:00:00+09:00'));
+    expect((await request('admin', { cookie: operator() })).data.codeStats).toEqual({ total: 3, claimed: 0, available: 3 });
+    eraseEvent(memory.state!);
     const inventory = await request('admin', { cookie: operator() });
     expect(inventory.res.status).toBe(200); expect(inventory.data.event.phase).toBe('expired');
     expect(inventory.data.codeStats).toEqual({ total: 0, claimed: 0, available: 0 });
+    expect(inventory.data.participationCodes).toEqual([]);
     expect(memory.state!.codes).toEqual([]);
     const generated = await generate(1);
     expect(generated.res.status).toBe(410); expect(generated.data).not.toHaveProperty('codes');

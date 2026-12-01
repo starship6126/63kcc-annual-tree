@@ -13,13 +13,13 @@ import { demoDraw } from '../../components/demo-draw';
 import './stage.css';
 
 const Pinball = dynamic(() => import('../../components/Pinball'), { ssr: false });
-const expiredEvent = (value: EventView): EventView => ({ ...value, phase: 'expired', me: null, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } });
+const expiredEvent = (value: EventView): EventView => ({ ...value, phase: 'expired', writingOpen: false, readingOpen: false, me: null, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } });
 const stageStatus = {
-  upcoming: '12월 19일 19시부터 편지를 남길 수 있어요',
+  upcoming: '운영진이 편지 작성을 준비하고 있어요',
   writing: '휴대폰으로 마음을 남겨주세요',
-  closed: '작성 마감 · 잠시 후 편지를 함께 열어요',
+  closed: '편지 작성이 닫혀 있어요 · 열람은 운영진이 열어요',
   revealed: '전체편지 공개 중 · 비밀편지는 각자의 휴대폰으로',
-  expired: '편지 열람이 종료됐어요',
+  expired: '행사 자료가 삭제됐어요',
 };
 
 export default function StagePage() {
@@ -101,7 +101,7 @@ export default function StagePage() {
     return () => { if (timer) clearTimeout(timer); window.removeEventListener('focus', checkExpiry); document.removeEventListener('visibilitychange', checkExpiry); };
   }, [event?.expiresAt, expire, isExpired]);
   useEffect(() => {
-    if (event?.phase !== 'revealed' || (!event.isAdmin && !event.me)) {
+    if (!event?.readingOpen || (!event.isAdmin && !event.me)) {
       setLetters([]); setSelectedLetterId(null); setLettersError(''); return;
     }
     let active = true;
@@ -122,7 +122,7 @@ export default function StagePage() {
     };
     void fetchLetters(); const timer = setInterval(() => void fetchLetters(), 10000);
     return () => { active = false; clearInterval(timer); };
-  }, [event?.phase, event?.isAdmin, Boolean(event?.me), expire, isExpired]);
+  }, [event?.readingOpen, event?.isAdmin, Boolean(event?.me), expire, isExpired]);
   useEffect(() => { if (event?.phase === 'expired') expire(); }, [event?.phase, expire]);
   useEffect(() => { if (!selectedLetterId) setLetterPage(0); }, [selectedLetterId]);
   useEffect(() => {
@@ -221,7 +221,7 @@ export default function StagePage() {
 
   const guest = Boolean(event && !event.isAdmin && !event.me);
   const expired = event?.phase === 'expired';
-  const ornaments = event?.phase === 'revealed' ? letters : event?.ornaments ?? [];
+  const ornaments = event?.readingOpen ? letters : event?.ornaments ?? [];
   return <main className="stage-page stage-tv">
     <header className="stage-header">
       <Link href="/" className="back-link"><ArrowLeft />편지 트리</Link>
@@ -232,14 +232,14 @@ export default function StagePage() {
       <aside className="stage-join-panel stage-info-panel" aria-label="KCC 본부 행사 안내">
         <div className="stage-info-copy"><div className="stage-event-brand"><span className="stage-kcc-mark"><img src="/kcc-mark.jpg" alt="KCC 본부 마크" width="404" height="440" /></span><h1>63대 KCC 본부<br />애뉴얼파티</h1></div>
         <p className="stage-letter-total"><strong>{event?.stats.letters ?? 0}</strong><span>장의 편지가 모였어요</span></p>
-        <p className="stage-event-time">2026.12.19 · 19:00–22:00 · 한국시간</p></div>
+        <p className="stage-event-time">2026.12.19 · 작성·열람은 운영진이 열어요</p></div>
       </aside>
       <section ref={sceneRef} className="stage-scene" aria-label="함께 채워가는 편지 트리">
         <div className="stage-tree-frame" style={treeFrameSize ?? undefined}>
           <img className="stage-background" src="/winter-tree.webp" alt="서울의 겨울 야경 앞에 서 있는 크리스마스 트리" />
           <div className="stage-shade" />
           <div className="stage-ornaments" aria-label="트리의 전체편지 장식">
-            {ornaments.map((letter, index) => <button key={letter.id} className="tree-ornament stage-ornament" style={ornamentPosition(index, ornaments.length)} disabled={event?.phase !== 'revealed'} onClick={() => selectLetter(letter.id)} aria-label={event?.phase === 'revealed' ? `${index + 1}번째 전체편지 읽기` : '공개를 기다리는 편지 장식'}><OrnamentIcon kind={letter.ornament} /></button>)}
+            {ornaments.map((letter, index) => <button key={letter.id} className="tree-ornament stage-ornament" style={ornamentPosition(index, ornaments.length)} disabled={!event?.readingOpen} onClick={() => selectLetter(letter.id)} aria-label={event?.readingOpen ? `${index + 1}번째 전체편지 읽기` : '공개를 기다리는 편지 장식'}><OrnamentIcon kind={letter.ornament} /></button>)}
           </div>
         </div>
         <p className="stage-caption">{expired ? '함께여서 따뜻했던 우리의 밤' : '우리의 한 해가, 한 그루의 추억으로'}</p>
@@ -260,7 +260,7 @@ export default function StagePage() {
         <button className="btn btn-subtle" disabled={expired} onClick={() => { if (!isExpired()) { setSelectedLetterId(null); setLetterPage(0); setDrawView(demoDraw); } }}>화면 체험</button>
         {guest && !expired ? <Link href="/admin" className="btn btn-subtle">진행자 로그인</Link> : null}
         {letters.length ? <button className="btn btn-subtle" onClick={() => selectLetter(letters[0]?.id ?? null)}><Mail />편지 읽기</button> : null}
-        {event?.draw || event?.isAdmin ? <button className="btn btn-primary" disabled={busy || (!event?.draw && (event?.phase !== 'revealed' || event.stats.eligible < 3))} onClick={() => void startDraw()}>{event?.draw ? <Play /> : <Trophy />}{busy ? '준비 중…' : event?.draw ? '럭키드로우 재생' : '럭키드로우 시작'}</button> : null}
+        {event?.draw || event?.isAdmin ? <button className="btn btn-primary" disabled={busy || (!event?.draw && (event?.writingOpen || !event?.readingOpen || event.stats.eligible < 3))} onClick={() => void startDraw()}>{event?.draw ? <Play /> : <Trophy />}{busy ? '준비 중…' : event?.draw ? '럭키드로우 재생' : '럭키드로우 시작'}</button> : null}
       </div>
     </footer>
     {error || lettersError ? <p className="error-text stage-error" role="alert">{error || lettersError}</p> : null}

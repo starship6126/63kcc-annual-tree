@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { digest, equal, newCode, normalizeCode, readSession, secret, signSession } from '../lib/security';
+import { decryptCode, digest, encryptCode, equal, isParticipationCode, newCode, normalizeCode, readSession, secret, signSession } from '../lib/security';
 
 const NOW = Date.parse('2026-12-19T19:00:00+09:00');
 const KEY = 'test-only-secret-32-characters-long-never-production';
@@ -72,11 +72,34 @@ describe('participation code processing', () => {
     expect(normalizeCode({})).toBe('');
   });
 
-  it('generates high-entropy formatted codes without repeating within a sample', () => {
-    const values = Array.from({ length: 40 }, () => newCode());
-    expect(values.every(code => /^[0-9A-F]{4}(?:-[0-9A-F]{4}){3}$/.test(code))).toBe(true);
-    expect(new Set(values).size).toBe(values.length);
-    expect(values.every(code => normalizeCode(code).length === 16)).toBe(true);
+  it('generates five readable mixed letter/digit codes with a large sample diversity', () => {
+    const values = Array.from({ length: 256 }, () => newCode());
+    for (const code of values) {
+      expect(code).toMatch(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}$/);
+      expect(code).toMatch(/[A-Z]/);
+      expect(code).toMatch(/[2-9]/);
+      expect(isParticipationCode(code)).toBe(true);
+      expect(normalizeCode(code)).toBe(code);
+    }
+    // Issuance separately handles collisions; the generator must not be constant
+    // or drawn from a tiny repeating pool. It need not promise zero collisions.
+    expect(new Set(values).size).toBeGreaterThan(240);
+  });
+
+  it.each(['ABC23', 'A1BCD', '9ZXY7', 'A0B1C', 'ABCD1234EF009876', '0000000000000000'])('accepts canonical current or legacy code %s', code => {
+    expect(isParticipationCode(code)).toBe(true);
+  });
+
+  it.each(['ABCDE', '23456', 'ABC2', 'ABCD23', 'abc23', 'AB-23', 'ABC_2', 'ＡＢＣ23', 'ABC2\n', 'ABCD1234EF009876\n', ''])('rejects an invalid canonical code %s', code => {
+    expect(isParticipationCode(code)).toBe(false);
+  });
+
+  it('normalizes short and legacy login input before validation without changing existing hashes', () => {
+    expect(normalizeCode(' a-b c2\n3 ')).toBe('ABC23');
+    expect(isParticipationCode(normalizeCode(' a-b c2\n3 '))).toBe(true);
+    const legacy = normalizeCode(' abcd-1234-ef00-9876 ');
+    expect(isParticipationCode(legacy)).toBe(true);
+    expect(digest(legacy)).toBe(createHmac('sha256', KEY).update('ABCD1234EF009876').digest('hex'));
   });
 
   it('uses keyed digests and compares differing inputs including unequal lengths', () => {
@@ -84,5 +107,60 @@ describe('participation code processing', () => {
     expect(equal('same', 'same')).toBe(true);
     expect(equal('same', 'different and longer')).toBe(false);
     expect(equal('', '')).toBe(true);
+  });
+});
+
+
+describe('recoverable participation code encryption', () => {
+  it.each(['ABC23', 'ABCD1234EF009876'])('round-trips %s through authenticated versioned encryption', code => {
+    const encrypted = encryptCode(code);
+    const [version, iv, body, tag] = encrypted.split('.');
+    expect(version).toBe('v1');
+    expect(Buffer.from(iv, 'base64url')).toHaveLength(12);
+    expect(Buffer.from(tag, 'base64url')).toHaveLength(16);
+    expect(Buffer.from(body, 'base64url')).toHaveLength(code.length);
+    expect(decryptCode(encrypted)).toBe(code);
+  });
+
+  it('uses a fresh nonce when the same code is stored twice', () => {
+    const first = encryptCode('ABC23');
+    const second = encryptCode('ABC23');
+    expect(first).not.toBe(second);
+    expect(first.split('.')[1]).not.toBe(second.split('.')[1]);
+    expect(decryptCode(first)).toBe('ABC23');
+    expect(decryptCode(second)).toBe('ABC23');
+  });
+
+  it('rejects tampering with the nonce, ciphertext or authentication tag', () => {
+    const encrypted = encryptCode('ABC23');
+    for (const index of [1, 2, 3]) {
+      const parts = encrypted.split('.');
+      const bytes = Buffer.from(parts[index], 'base64url');
+      bytes[0] ^= 1;
+      parts[index] = bytes.toString('base64url');
+      expect(() => decryptCode(parts.join('.'))).toThrow('Invalid encrypted participation code');
+    }
+  });
+
+  it('rejects malformed formats and noncanonical base64 instead of returning corrupted plaintext', () => {
+    const encrypted = encryptCode('ABC23');
+    const parts = encrypted.split('.');
+    const malformed = ['', 'v1', encrypted + '.', encrypted.replace(/^v1/, 'v2'),
+      `v1..${parts[2]}.${parts[3]}`, `v1.${parts[1]}!.${parts[2]}.${parts[3]}`,
+      `v1.${parts[1]}.${parts[2]}=.${parts[3]}`, `v1.YQ.${parts[2]}.${parts[3]}`,
+      `v1.${parts[1]}.YQ.${parts[3]}`, `v1.${parts[1]}.${parts[2]}.YQ`];
+    for (const value of malformed) expect(() => decryptCode(value)).toThrow('Invalid encrypted participation code');
+  });
+
+  it('fails closed when the server secret changes', () => {
+    const encrypted = encryptCode('ABC23');
+    vi.stubEnv('SESSION_SECRET', 'another-isolated-encryption-secret-at-least-32-characters');
+    expect(() => decryptCode(encrypted)).toThrow('Invalid encrypted participation code');
+  });
+
+  it('requires a configured secret and a canonical participation code for encryption', () => {
+    for (const code of ['ABCDE', '12345', 'abc23', 'ABC23\n']) expect(() => encryptCode(code)).toThrow('Invalid participation code');
+    vi.stubEnv('SESSION_SECRET', '');
+    expect(() => encryptCode('ABC23')).toThrow('SESSION_SECRET');
   });
 });

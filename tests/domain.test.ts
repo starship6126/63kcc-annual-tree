@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   AppError, CLOSES_AT, OPENS_AT, RETENTION_MS, assertAlive, assertWriting, drawWinners,
-  eligibleTickets, eventView, expiresAt, getLetter, initialState, letterInput,
+  eligibleTickets, eraseEvent, eventView, expiresAt, getLetter, initialState, isReadingOpen, isWritingOpen, letterInput,
   listLetters, memberFor, normalText, phase, purgeExpired, register, removeLetter,
-  reveal, safeLetter, safeMember, saveLetter, throttle,
+  reveal, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle,
 } from '../lib/domain';
 import { CLOSE, OPEN, fixture, write } from './fixtures';
 
@@ -12,48 +12,88 @@ function status(fn: () => unknown, code: number) {
   catch (error) { expect(error).toBeInstanceOf(AppError); expect((error as AppError).status).toBe(code); }
 }
 
-describe('KST event schedule and retention contract', () => {
-  it('opens at 19:00 KST and closes at exactly 22:00 KST', () => {
+describe('manual event lifecycle without calendar gates or automatic deletion', () => {
+  it('starts open for writing and never changes merely because a date passes', () => {
     const state = initialState();
     expect(OPENS_AT).toBe('2026-12-19T19:00:00+09:00');
     expect(CLOSES_AT).toBe('2026-12-19T22:00:00+09:00');
-    expect(phase(state, OPEN - 1)).toBe('upcoming');
-    expect(phase(state, OPEN)).toBe('writing');
-    expect(phase(state, CLOSE - 1)).toBe('writing');
-    expect(phase(state, CLOSE)).toBe('closed');
+    expect(state).toMatchObject({ writingOpen: true, readingOpen: false, expired: false });
+    for (const time of [OPEN - 365 * 86400000, OPEN, CLOSE, CLOSE + 365 * 86400000]) {
+      expect(phase(state, time)).toBe('writing');
+      expect(() => assertWriting(state, time)).not.toThrow();
+    }
     expect(expiresAt(state)).toBeNull();
-    status(() => assertWriting(state, OPEN - 1), 403);
-    status(() => assertWriting(state, CLOSE), 403);
-    expect(() => assertWriting(state, OPEN)).not.toThrow();
   });
 
-  it('never reveals early and does not extend retention on repeat reveals', () => {
+  it('reveals at an operator-chosen time and preserves the first timestamp without a deadline', () => {
     const state = fixture();
-    status(() => reveal(state, CLOSE - 1), 403);
-    const first = reveal(state, CLOSE);
-    expect(first).toEqual({ revealedAt: new Date(CLOSE).toISOString(), expiresAt: new Date(CLOSE + 72 * 60 * 60 * 1000).toISOString() });
+    const first = reveal(state, OPEN - 1);
+    expect(first).toEqual({ revealedAt: new Date(OPEN - 1).toISOString(), expiresAt: null });
+    expect(isReadingOpen(state)).toBe(true); expect(isWritingOpen(state)).toBe(false);
     expect(reveal(state, CLOSE + 1000)).toEqual(first);
-    expect(phase(state, CLOSE + RETENTION_MS - 1)).toBe('revealed');
-    expect(phase(state, CLOSE + RETENTION_MS)).toBe('expired');
-    status(() => assertAlive(state, CLOSE + RETENTION_MS), 410);
+    expect(phase(state, CLOSE + RETENTION_MS)).toBe('revealed');
+    expect(() => assertAlive(state, CLOSE + 365 * 86400000)).not.toThrow();
+    expect(expiresAt(state)).toBeNull();
   });
 
-  it('purges all personal and letter state at the exact 72-hour boundary, once', () => {
-    const state = fixture();
-    for (let i = 0; i < 3; i++) write(state, i);
+  it('closes and reopens writing independently from reading and the calendar', () => {
+    const state = fixture(); const letter = write(state, 0, 1);
+    setWritingOpen(state, false);
+    expect(phase(state)).toBe('closed'); status(() => assertWriting(state, OPEN), 403);
+    setReadingOpen(state, true, OPEN); const firstReveal = state.revealedAt;
+    expect(phase(state)).toBe('revealed');
+    setWritingOpen(state, true);
+    expect(isWritingOpen(state)).toBe(true); expect(isReadingOpen(state)).toBe(true);
+    expect(phase(state)).toBe('revealed');
+    expect(() => assertWriting(state, CLOSE + 365 * 86400000)).not.toThrow();
+    expect(getLetter(state, state.participants[1].id, letter.id).body).toBe(letter.body);
+    setReadingOpen(state, false);
+    expect(phase(state)).toBe('writing'); expect(state.revealedAt).toBe(firstReveal);
+    status(() => getLetter(state, state.participants[1].id, letter.id), 403);
+    setReadingOpen(state, true, CLOSE);
+    expect(isWritingOpen(state)).toBe(false); expect(state.revealedAt).toBe(firstReveal);
+  });
+
+  it('handles legacy states while respecting explicitly closed flags', () => {
+    const state = fixture(); delete state.writingOpen; delete state.readingOpen;
+    expect(isWritingOpen(state)).toBe(true); expect(isReadingOpen(state)).toBe(false);
+    expect(phase(state, OPEN - 1)).toBe('writing');
+    state.revealedAt = new Date(OPEN - 365 * 86400000).toISOString();
+    expect(isReadingOpen(state)).toBe(true); expect(phase(state, CLOSE)).toBe('revealed');
+    state.readingOpen = false; state.writingOpen = false;
+    expect(phase(state)).toBe('closed');
+    state.expired = true; state.writingOpen = true; state.readingOpen = true;
+    expect(isWritingOpen(state)).toBe(false); expect(isReadingOpen(state)).toBe(false);
+    expect(phase(state)).toBe('expired');
+  });
+
+  it('erases all personal and letter state only through an explicit operator action', () => {
+    const state = fixture(); for (let index = 0; index < 3; index++) write(state, index);
     reveal(state, CLOSE); drawWinners(state, CLOSE); throttle(state, 'test-ip', CLOSE);
-    expect(purgeExpired(state, CLOSE + RETENTION_MS - 1)).toBe(false);
-    expect(purgeExpired(state, CLOSE + RETENTION_MS)).toBe(true);
-    expect(state).toMatchObject({ expired: true, participants: [], codes: [], letters: [], draw: null, attempts: [] });
-    expect(purgeExpired(state, CLOSE + RETENTION_MS + 1)).toBe(false);
+    eraseEvent(state);
+    expect(state).toMatchObject({ expired: true, writingOpen: false, readingOpen: false, participants: [], codes: [], letters: [], draw: null, attempts: [] });
     expect(phase(state, OPEN)).toBe('expired');
+    status(() => setWritingOpen(state, true), 410); status(() => setReadingOpen(state, true), 410);
+    status(() => setReadingOpen(state, false), 410); status(() => assertWriting(state), 410);
+    const erased = structuredClone(state); eraseEvent(state); expect(state).toEqual(erased);
   });
 
-  it('does not purge an unrevealed event or a live event', () => {
+  it('keeps the compatibility purge hook a no-op even long after a reveal', () => {
     const state = fixture(); write(state);
     expect(purgeExpired(state, OPEN)).toBe(false);
-    expect(purgeExpired(state, CLOSE + RETENTION_MS)).toBe(false);
-    expect(state.participants).toHaveLength(4);
+    reveal(state, CLOSE); const before = structuredClone(state);
+    expect(purgeExpired(state, CLOSE + 365 * 86400000)).toBe(false); expect(state).toEqual(before);
+    state.expired = true; const flagged = structuredClone(state);
+    expect(purgeExpired(state)).toBe(false); expect(state).toEqual(flagged);
+  });
+
+  it('exposes explicit lifecycle flags with no automatic expiration deadline', () => {
+    const state = fixture();
+    expect(eventView(state, null, false)).toMatchObject({ phase: 'writing', writingOpen: true, readingOpen: false, expiresAt: null });
+    reveal(state, OPEN); setWritingOpen(state, true);
+    expect(eventView(state, null, false)).toMatchObject({ phase: 'revealed', writingOpen: true, readingOpen: true, expiresAt: null });
+    setReadingOpen(state, false); setWritingOpen(state, false);
+    expect(eventView(state, null, false)).toMatchObject({ phase: 'closed', writingOpen: false, readingOpen: false });
   });
 });
 
@@ -102,7 +142,7 @@ describe('registration and untrusted inputs', () => {
   it('accepts known recipients only and validates ornament choices', () => {
     const state = fixture();
     expect(letterInput(state, { body: '안녕', ornament: 'heart' }).recipientId).toBeNull();
-    expect(letterInput(state, { body: '안녕', ornament: 'bell', recipientId: state.participants[1].id }).recipientId).toBe(state.participants[1].id);
+    expect(letterInput(state, { body: '안녕', ornament: 'bell', recipientId: state.participants[1].id, operatorConsent: true }).recipientId).toBe(state.participants[1].id);
     for (const recipientId of ['missing', 12, {}, '']) status(() => letterInput(state, { body: '안녕', ornament: 'star', recipientId }), 400);
     status(() => letterInput(state, { body: '안녕', ornament: 'unknown' }), 400);
   });
@@ -143,7 +183,7 @@ describe('letter ownership and publication authorization', () => {
     expect(listLetters(state, recipient.id, 'inbox', CLOSE).map(l => l.body)).toEqual(['비밀본문']);
     expect(listLetters(state, outsider.id, 'inbox', CLOSE)).toEqual([]);
     expect(listLetters(state, outsider.id, 'public', CLOSE).map(l => l.body)).toEqual(['전체본문']);
-    expect(getLetter(state, recipient.id, personal.id, CLOSE)).toEqual({ id: personal.id, body: '비밀본문', ornament: 'star', recipientId: 'private', createdAt: new Date(OPEN).toISOString() });
+    expect(getLetter(state, recipient.id, personal.id, CLOSE)).toEqual({ id: personal.id, body: '비밀본문', ornament: 'star', recipientId: 'private', createdAt: new Date(OPEN).toISOString(), operatorReadable: true });
     expect(getLetter(state, outsider.id, publicLetter.id, CLOSE).body).toBe('전체본문');
     expect(getLetter(state, author.id, personal.id, CLOSE).recipientName).toBe('실명1');
     status(() => getLetter(state, outsider.id, personal.id, CLOSE), 403);
@@ -159,7 +199,7 @@ describe('letter ownership and publication authorization', () => {
     expect(safeLetter(letter, state, true).recipientId).toBe(state.participants[1].id);
   });
 
-  it('limits edits/deletions to the author and before the exact closing time', () => {
+  it('limits edits/deletions to the author while writing is manually open', () => {
     const state = fixture(); const letter = write(state); const [author, outsider] = state.participants;
     const changed = saveLetter(state, author.id, { body: '수정본문', ornament: 'gift' }, letter.id, CLOSE - 1);
     expect(changed.id).toBe(letter.id);
@@ -167,10 +207,12 @@ describe('letter ownership and publication authorization', () => {
     expect(changed.body).toBe('수정본문');
     status(() => saveLetter(state, outsider.id, { body: '가로채기', ornament: 'star' }, letter.id, OPEN), 404);
     status(() => removeLetter(state, outsider.id, letter.id, OPEN), 404);
+    setWritingOpen(state, false);
     status(() => saveLetter(state, author.id, { body: '늦은수정', ornament: 'star' }, letter.id, CLOSE), 403);
     status(() => removeLetter(state, author.id, letter.id, CLOSE), 403);
+    setWritingOpen(state, true);
     status(() => saveLetter(state, 'missing', { body: '무단작성', ornament: 'star' }, undefined, OPEN), 401);
-    removeLetter(state, author.id, letter.id, CLOSE - 1);
+    removeLetter(state, author.id, letter.id, CLOSE + 365 * 86400000);
     expect(state.letters).toEqual([]);
   });
 
@@ -186,18 +228,29 @@ describe('letter ownership and publication authorization', () => {
     expect(eventView(state, recipient.id, false, CLOSE).ornaments).toEqual([]);
   });
 
-  it('closes all read and signup access at expiration without waiting for a purge job', () => {
-    const state = fixture(); const letter = write(state, 0, 1); reveal(state, CLOSE);
-    const now = CLOSE + RETENTION_MS;
-    status(() => getLetter(state, state.participants[0].id, letter.id, now), 410);
-    status(() => listLetters(state, state.participants[1].id, 'inbox', now), 410);
+  it('keeps reading past the former deadline until an operator explicitly erases the event', () => {
+    const state = fixture(); const letter = write(state, 0, 1); const authorId = state.participants[0].id;
+    reveal(state, CLOSE); const now = CLOSE + RETENTION_MS;
+    expect(getLetter(state, state.participants[1].id, letter.id, now).body).toBe(letter.body);
+    expect(register(state, 'code-0', {}, now)?.id).toBe(authorId);
+    eraseEvent(state);
+    status(() => getLetter(state, authorId, letter.id, now), 410);
+    status(() => listLetters(state, authorId, 'inbox', now), 410);
     status(() => register(state, 'code-0', {}, now), 410);
-    const view = eventView(state, state.participants[0].id, true, now);
-    expect(view).toMatchObject({ phase: 'expired', stats: { letters: 0, participants: 0, eligible: 0 }, ornaments: [], me: null, draw: null });
+    expect(eventView(state, authorId, true, now)).toMatchObject({ phase: 'expired', writingOpen: false, readingOpen: false, stats: { letters: 0, participants: 0, eligible: 0 }, ornaments: [], me: null, draw: null });
   });
 });
 
 describe('one-person-one-ball lucky draw', () => {
+  it('blocks a new draw while writing is reopened or reading is closed', () => {
+    const state = fixture(3); for (let index = 0; index < 3; index++) write(state, index);
+    reveal(state, OPEN); setWritingOpen(state, true);
+    status(() => drawWinners(state, OPEN), 403); expect(state.draw).toBeNull();
+    setWritingOpen(state, false); setReadingOpen(state, false);
+    status(() => drawWinners(state, OPEN), 403); expect(state.draw).toBeNull();
+    setReadingOpen(state, true);
+    expect(drawWinners(state, OPEN).winners).toHaveLength(3);
+  });
   it('counts each valid author once regardless of letter count and public/private mix', () => {
     const state = fixture(5);
     write(state, 0); write(state, 0, 1); write(state, 0, 2);
@@ -230,7 +283,57 @@ describe('one-person-one-ball lucky draw', () => {
     expect(first.winners.every(w => first.entrants.some(t => t.id === w.id))).toBe(true);
     expect(drawWinners(state, CLOSE + 1000)).toBe(first);
     expect(first.drawnAt).toBe(new Date(CLOSE).toISOString());
-    status(() => drawWinners(state, CLOSE + RETENTION_MS), 410);
+    expect(drawWinners(state, CLOSE + RETENTION_MS)).toBe(first);
+    setWritingOpen(state, true); setReadingOpen(state, false);
+    expect(drawWinners(state, CLOSE + RETENTION_MS)).toBe(first);
+    eraseEvent(state); status(() => drawWinners(state, CLOSE + RETENTION_MS), 410);
+  });
+});
+
+describe('transparent private-letter operator consent', () => {
+  it('requires an explicit boolean opt-in and ignores a forged stored-readable flag', () => {
+    const state = fixture(); const author = state.participants[0].id; const recipientId = state.participants[1].id;
+    for (const operatorConsent of [undefined, false, 'true', 1, {}]) {
+      status(() => saveLetter(state, author, { body: '개인본문', ornament: 'heart', recipientId, operatorConsent, operatorReadable: true }), 400);
+    }
+    expect(state.letters).toEqual([]);
+  });
+
+  it('discloses private operator access to the author and authorized recipient, with no flag on public letters', () => {
+    const state = fixture(); const letter = write(state, 0, 1);
+    expect(letter.operatorReadable).toBe(true);
+    expect(safeLetter(letter, state, true).operatorReadable).toBe(true);
+    expect(safeLetter(letter, state, false).operatorReadable).toBe(true);
+    reveal(state);
+    expect(getLetter(state, state.participants[1].id, letter.id).operatorReadable).toBe(true);
+    expect(listLetters(state, state.participants[1].id, 'inbox')[0].operatorReadable).toBe(true);
+    status(() => getLetter(state, state.participants[2].id, letter.id), 403);
+    const publicLetter = { ...letter, recipientId: null };
+    expect(safeLetter(publicLetter, state, true)).not.toHaveProperty('operatorReadable');
+    expect(safeLetter(publicLetter, state, false)).not.toHaveProperty('operatorReadable');
+  });
+
+  it('keeps legacy private letters protected until the author consciously edits with consent', () => {
+    const state = fixture(); const legacy = write(state, 0, 1, '기존비공개본문'); delete legacy.operatorReadable;
+    const owner = state.participants[0].id;
+    expect(safeLetter(legacy, state, true).operatorReadable).toBe(false);
+    setReadingOpen(state, true);
+    expect(getLetter(state, state.participants[1].id, legacy.id).operatorReadable).toBe(false);
+    expect(listLetters(state, state.participants[1].id, 'inbox')[0].operatorReadable).toBe(false);
+    setWritingOpen(state, true); setReadingOpen(state, false);
+    expect(legacy).not.toHaveProperty('operatorReadable');
+    const input = { body: '수정한본문', ornament: 'gift', recipientId: state.participants[1].id };
+    status(() => saveLetter(state, owner, input, legacy.id), 400);
+    expect(legacy.body).toBe('기존비공개본문'); expect(legacy).not.toHaveProperty('operatorReadable');
+    saveLetter(state, owner, { ...input, operatorConsent: true }, legacy.id);
+    expect(legacy.body).toBe('수정한본문'); expect(legacy.operatorReadable).toBe(true);
+  });
+
+  it('does not retain a private consent flag when the owner changes a letter to public', () => {
+    const state = fixture(); const letter = write(state, 0, 1);
+    const changed = saveLetter(state, state.participants[0].id, { body: '이제전체편지', ornament: 'star', recipientId: null, operatorReadable: true }, letter.id);
+    expect(changed.recipientId).toBeNull(); expect(changed.operatorReadable).toBeUndefined();
+    expect(safeLetter(changed, state, true)).not.toHaveProperty('operatorReadable');
   });
 });
 

@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { start } from 'workflow/api';
-import { retireEvent } from '@/workflows/retire-event';
 import { readState, transact } from '@/lib/store';
 import { attemptAdmission } from '@/lib/admission';
-import { AppError, assertAlive, drawWinners, eventView, getLetter, listLetters, memberFor, phase, removeLetter, reveal, safeLetter, safeMember, saveLetter, throttle, type State } from '@/lib/domain';
-import { digest, equal, newCode, normalizeCode, readSession, signSession } from '@/lib/security';
+import { deleteUnusedParticipationCodes, issueParticipationCodes, participationCodeInventory } from '@/lib/participation-codes';
+import { AppError, assertAlive, drawWinners, eraseEvent, eventView, getLetter, isReadingOpen, listLetters, memberFor, removeLetter, reveal, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle, type State } from '@/lib/domain';
+import { digest, equal, isParticipationCode, normalizeCode, readSession, signSession } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -48,21 +47,22 @@ async function handleGet(req: NextRequest, path: string[]) {
   if (joined === 'cron/cleanup') {
     const key = process.env.CRON_SECRET;
     if (!key || !equal(req.headers.get('authorization') || '', `Bearer ${key}`)) throw new AppError(401, '인증이 필요해요.');
-    await readState(); return json({ ok: true });
+    return json({ ok: true, automaticCleanup: false });
   }
   const state = await readState();
   const identity = identities(req);
   if (joined === 'event') return json(eventView(state, identity.memberId, identity.isAdmin));
   if (joined === 'admin') {
     admin(req);
-    const currentPhase = phase(state);
-    const visible = currentPhase === 'revealed';
-    const total = currentPhase === 'expired' ? 0 : state.codes.length;
-    const claimed = currentPhase === 'expired' ? 0 : state.codes.filter(code => code.claimedBy !== null).length;
+    const alive = !state.expired;
+    const visible = isReadingOpen(state);
+    const total = alive ? state.codes.length : 0;
+    const claimed = alive ? state.codes.filter(code => code.claimedBy !== null).length : 0;
     return json({ event: eventView(state, identity.memberId, true), codeStats: { total, claimed, available: total - claimed },
-      letters: state.letters.map(l => ({ id: l.id, body: visible && l.recipientId === null ? l.body : '', ornament: l.ornament,
-        recipientId: l.recipientId ? 'private' : null, createdAt: l.createdAt, hidden: l.hidden })),
-      participants: state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname })) });
+      participationCodes: participationCodeInventory(state),
+      letters: alive ? state.letters.map(l => ({ id: l.id, body: (l.recipientId === null ? visible : l.operatorReadable === true) ? l.body : '', ornament: l.ornament,
+        recipientId: l.recipientId ? 'private' : null, createdAt: l.createdAt, hidden: l.hidden, operatorReadable: l.operatorReadable === true })) : [],
+      participants: alive ? state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName })) : [] });
   }
   assertAlive(state);
   if (joined === 'people') {
@@ -73,7 +73,7 @@ async function handleGet(req: NextRequest, path: string[]) {
   }
   if (joined === 'letters') {
     const mode = req.nextUrl.searchParams.get('mode') || 'public';
-    if (identity.isAdmin && mode === 'public') return json({ letters: phase(state) === 'revealed' ? state.letters.filter(l => !l.hidden && l.recipientId === null).map(l => safeLetter(l, state, false)).reverse() : [] });
+    if (identity.isAdmin && mode === 'public') return json({ letters: isReadingOpen(state) ? state.letters.filter(l => !l.hidden && l.recipientId === null).map(l => safeLetter(l, state, false)).reverse() : [] });
     return json({ letters: listLetters(state, member(req, state).id, mode) });
   }
   if (path[0] === 'letters' && path.length === 2) return json({ letter: getLetter(state, member(req, state).id, path[1]) });
@@ -86,10 +86,11 @@ async function handleWrite(req: NextRequest, path: string[]) {
   const input = await body(req);
   if (req.method === 'POST' && joined === 'auth') {
     const code = normalizeCode(input.code);
-    const codeHash = /^[A-F0-9]{16}$/.test(code) ? digest(code) : null;
+    const codeHash = isParticipationCode(code) ? digest(code) : null;
     const result = await transact(state => attemptAdmission(state, codeHash, input, limitKey(req, 'join')));
     if (result.kind === 'throttled') throw new AppError(429, '잠시 후 다시 시도해주세요.');
     if (result.kind === 'invalid') throw new AppError(401, '참여코드를 다시 확인해주세요.');
+    if (result.kind === 'rejected') throw new AppError(result.status, result.message);
     if (!result.member) return json({ needsRegistration: true });
     return setCookie(json({ me: safeMember(result.member) }), MEMBER_COOKIE, signSession(result.member.id, 'member'), 30 * 24 * 3600);
   }
@@ -102,28 +103,29 @@ async function handleWrite(req: NextRequest, path: string[]) {
   if (path[0] === 'admin') {
     admin(req);
     if (req.method === 'POST' && joined === 'admin/codes') {
-      const count = input.count;
-      if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 100) throw new AppError(400, '참여코드는 1~100개씩 만들 수 있어요.');
-      const codes = await transact(state => {
-        assertAlive(state);
-        const hashes = new Set(state.codes.map(code => code.hash));
-        const fresh: string[] = [];
-        const pending: State['codes'] = [];
-        for (let attempt = 0; fresh.length < count && attempt < count * 16; attempt++) {
-          const code = newCode();
-          const hash = digest(normalizeCode(code));
-          if (hashes.has(hash)) continue;
-          hashes.add(hash); fresh.push(code); pending.push({ hash, claimedBy: null });
-        }
-        if (fresh.length !== count) throw new AppError(503, '참여코드를 만들지 못했어요. 잠시 후 다시 시도해주세요.');
-        state.codes.push(...pending);
-        return fresh;
-      });
+      const codes = await transact(state => issueParticipationCodes(state, input.count));
       return json({ codes });
+    }
+    if (req.method === 'DELETE' && joined === 'admin/codes') return json(await transact(state => deleteUnusedParticipationCodes(state)));
+    if (req.method === 'PATCH' && joined === 'admin/settings') {
+      const writing = Object.hasOwn(input, 'writingOpen');
+      const reading = Object.hasOwn(input, 'readingOpen');
+      if ((!writing && !reading) || (writing && typeof input.writingOpen !== 'boolean') || (reading && typeof input.readingOpen !== 'boolean')) throw new AppError(400, '열기·닫기 상태를 확인해주세요.');
+      const event = await transact(state => {
+        assertAlive(state);
+        if (reading) setReadingOpen(state, input.readingOpen as boolean);
+        if (writing) setWritingOpen(state, input.writingOpen as boolean);
+        return eventView(state, identities(req).memberId, true);
+      });
+      return json({ event });
+    }
+    if (req.method === 'DELETE' && joined === 'admin/data') {
+      if (input.confirm !== '전체 자료 삭제') throw new AppError(400, '확인란에 ‘전체 자료 삭제’를 입력해주세요.');
+      await transact(state => eraseEvent(state));
+      return json({ ok: true });
     }
     if (req.method === 'POST' && joined === 'admin/reveal') {
       const result = await transact(state => reveal(state));
-      await start(retireEvent, [result.expiresAt]);
       return json(result);
     }
     if (req.method === 'POST' && joined === 'admin/draw') return json({ draw: await transact(state => drawWinners(state)) });

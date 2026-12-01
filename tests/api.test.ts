@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initialState, purgeExpired, reveal, type State } from '../lib/domain';
+import { eraseEvent, initialState, purgeExpired, reveal, type State } from '../lib/domain';
 import { digest, signSession } from '../lib/security';
 import { CLOSE, OPEN, fixture, write } from './fixtures';
 
@@ -61,7 +61,7 @@ describe('route-level disclosure and authorization', () => {
   });
 
   it('never gives the admin private letter bodies, or public bodies before reveal', async () => {
-    const state = memory.state!; write(state, 0, 1, '개인편지비밀'); write(state, 0, null, '전체편지내용');
+    const state = memory.state!; const legacy = write(state, 0, 1, '개인편지비밀'); delete legacy.operatorReadable; write(state, 0, null, '전체편지내용');
     expect((await request('admin')).res.status).toBe(401);
     const before = await request('admin', { cookie: cookie('admin') });
     expect(before.data.letters.map((letter: { body: string }) => letter.body)).toEqual(['', '']);
@@ -69,8 +69,8 @@ describe('route-level disclosure and authorization', () => {
     const after = await request('admin', { cookie: cookie('admin') });
     expect(after.data.letters.map((letter: { body: string }) => letter.body)).toEqual(['', '전체편지내용']);
     expect(after.data.letters[0].recipientId).toBe('private');
-    expect(after.data.participants).toEqual(state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname })));
-    for (const secret of ['개인편지비밀', '실명0', '실명1', 'authorId', 'codeHash', state.participants[0].id]) expect(JSON.stringify(after.data)).not.toContain(secret);
+    expect(after.data.participants).toEqual(state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName })));
+    for (const secret of ['개인편지비밀', 'authorId', 'codeHash', state.participants[0].id]) expect(JSON.stringify(after.data)).not.toContain(secret);
   });
 
   it('allows admin stage public reading only after reveal and gives anonymous callers no inbox access', async () => {
@@ -118,7 +118,7 @@ describe('write endpoints and safe errors', () => {
 
   it('returns only a new letter ID and enforces owner-only edit/delete', async () => {
     const state = memory.state!; const own = cookie('member');
-    const create = await request('letters', { method: 'POST', cookie: own, input: { body: '첫본문', ornament: 'heart', recipientId: state.participants[1].id } });
+    const create = await request('letters', { method: 'POST', cookie: own, input: { body: '첫본문', ornament: 'heart', recipientId: state.participants[1].id, operatorConsent: true } });
     expect(create.res.status).toBe(201); expect(Object.keys(create.data.letter)).toEqual(['id']);
     const id = create.data.letter.id;
     expect((await request(`letters/${id}`, { method: 'PATCH', cookie: cookie('member', state.participants[2].id), input: { body: '가로채기', ornament: 'star' } })).res.status).toBe(404);
@@ -170,7 +170,7 @@ describe('write endpoints and safe errors', () => {
       expect(resume.res.status).toBe(200); expect(resume.data.me.id).toBe(signup.data.me.id);
     }
     expect(ids.size).toBe(50); expect(memory.state.participants).toHaveLength(50);
-    expect(memory.state.attempts).toEqual([]);
+    expect(memory.state.attempts.filter(record => !record.key.endsWith(':burst'))).toEqual([]);
   });
 
   it('keeps invalid guesses throttled while valid codes still admit people on the same IP', async () => {
@@ -184,7 +184,7 @@ describe('write endpoints and safe errors', () => {
     expect(signup.res.status).toBe(200);
     expect((await request('auth', { method: 'POST', forwardedFor, input: { code } })).data.me.id).toBe(signup.data.me.id);
     // A success neither spends nor resets the shared failure budget.
-    expect(memory.state.attempts).toHaveLength(1); expect(memory.state.attempts[0].count).toBe(11);
+    const failures = memory.state.attempts.filter(record => !record.key.endsWith(':burst')); expect(failures).toHaveLength(1); expect(failures[0].count).toBe(11);
     expect((await request('auth', { method: 'POST', forwardedFor, input: { code: 'FFFFFFFFFFFFFFFF' } })).res.status).toBe(429);
     vi.setSystemTime(OPEN + 15 * 60 * 1000);
     expect((await request('auth', { method: 'POST', forwardedFor, input: { code: 'FFFFFFFFFFFFFFFF' } })).res.status).toBe(401);
@@ -194,15 +194,15 @@ describe('write endpoints and safe errors', () => {
     const code = '0123456789ABCDEF'; memory.state!.codes.push({ hash: digest(code), claimedBy: null });
     expect((await request('auth', { method: 'POST', input: { code, realName: '가', nickname: '새별명' } })).res.status).toBe(400);
     for (let index = 0; index < 12; index++) expect((await request('auth', { method: 'POST', input: { code, realName: '참가자', nickname: '별명0' } })).res.status).toBe(409);
-    expect(memory.state!.attempts).toEqual([]);
+    expect(memory.state!.attempts.filter(record => !record.key.endsWith(':burst'))).toEqual([]);
     expect((await request('auth', { method: 'POST', input: { code, realName: '참가자', nickname: '새별명' } })).res.status).toBe(200);
-    expect(memory.state!.attempts).toEqual([]);
+    expect(memory.state!.attempts.filter(record => !record.key.endsWith(':burst'))).toEqual([]);
   });
 
-  it('returns expiration instead of adding new login failure data after retention cleanup', async () => {
-    reveal(memory.state!, CLOSE); vi.setSystemTime(CLOSE + 72 * 60 * 60 * 1000);
+  it('rejects login after explicit erasure without recreating failure data', async () => {
+    eraseEvent(memory.state!);
     expect((await request('auth', { method: 'POST', input: { code: '0123456789ABCDEF' } })).res.status).toBe(410);
-    expect(memory.state!.attempts).toEqual([]); expect(memory.state!.codes).toEqual([]);
+    expect(memory.state!.attempts.filter(record => !record.key.endsWith(':burst'))).toEqual([]); expect(memory.state!.codes).toEqual([]);
   });
 
   it('protects operator login, creates usable participation codes, and supports logout', async () => {
@@ -212,77 +212,70 @@ describe('write endpoints and safe errors', () => {
     expect((await request('admin/codes', { method: 'POST', cookie: cookie('admin'), input: { count: 0 } })).res.status).toBe(400);
     const result = await request('admin/codes', { method: 'POST', cookie: cookie('admin'), input: { count: 2 } });
     expect(result.data.codes).toHaveLength(2);
-    expect(result.data.codes.every((code: string) => /^[A-F0-9]{4}(?:-[A-F0-9]{4}){3}$/.test(code))).toBe(true);
+    expect(result.data.codes.every((code: string) => /^(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{5}$/.test(code))).toBe(true);
     expect(JSON.stringify(memory.state)).not.toContain(result.data.codes[0]);
     expect((await request('admin/codes', { method: 'POST', input: { count: 2 } })).res.status).toBe(401);
     for (const path of ['auth', 'admin/login']) expect((await request(path, { method: 'DELETE' })).res.headers.get('set-cookie')).toContain('Max-Age=0');
   });
 
-  it('allows operator moderation, schedules expiration on reveal and returns an idempotent draw', async () => {
+  it('allows manual moderation and reveal without scheduling deletion, and returns an idempotent draw', async () => {
     const state = memory.state!; for (let i = 0; i < 4; i++) write(state, i);
     const adminCookie = cookie('admin'); const hiddenId = state.letters[3].id;
     expect((await request(`admin/letters/${hiddenId}`, { method: 'PATCH', cookie: adminCookie, input: { hidden: 'true' } })).res.status).toBe(400);
     expect((await request('admin/letters/missing', { method: 'PATCH', cookie: adminCookie, input: { hidden: true } })).res.status).toBe(404);
     expect((await request(`admin/letters/${hiddenId}`, { method: 'PATCH', cookie: adminCookie, input: { hidden: true } })).res.status).toBe(200);
     expect(state.letters[3].hidden).toBe(true);
-    expect((await request('admin/reveal', { method: 'POST', cookie: adminCookie })).res.status).toBe(403);
-    vi.setSystemTime(CLOSE);
     const release = await request('admin/reveal', { method: 'POST', cookie: adminCookie });
     expect(release.res.status).toBe(200);
-    expect(memory.start).toHaveBeenCalledWith(expect.any(Function), [new Date(CLOSE + 72 * 60 * 60 * 1000).toISOString()]);
+    expect(memory.start).not.toHaveBeenCalled(); expect(release.data.expiresAt).toBeNull();
     const draw = await request('admin/draw', { method: 'POST', cookie: adminCookie });
     expect(draw.data.draw.entrants).toHaveLength(3); expect(draw.data.draw.winners).toHaveLength(3);
     expect((await request('admin/draw', { method: 'POST', cookie: adminCookie })).data).toEqual(draw.data);
   });
 
-  it('authenticates cleanup requests and denies all personal reads after expiry', async () => {
+  it('keeps data after elapsed time and authenticated legacy cleanup, until an operator erases it', async () => {
     const state = memory.state!; write(state); reveal(state, CLOSE);
-    const own = cookie('member'); const adminCookie = cookie('admin');
+    const own = cookie('member');
     expect((await request('cron/cleanup')).res.status).toBe(401);
-    vi.setSystemTime(CLOSE + 72 * 60 * 60 * 1000);
-    expect((await request('cron/cleanup', { authorization: 'Bearer cron-test-key' })).res.status).toBe(200);
+    vi.setSystemTime(CLOSE + 10 * 24 * 60 * 60 * 1000);
+    const cleanup = await request('cron/cleanup', { authorization: 'Bearer cron-test-key' });
+    expect(cleanup.data).toEqual({ ok: true, automaticCleanup: false });
+    expect(state.participants).toHaveLength(4); expect(state.letters).toHaveLength(1);
+    expect((await request('letters?mode=mine', { cookie: own })).res.status).toBe(200);
+    const adminCookie = cookie('admin');
+    expect((await request('admin/data', { method: 'DELETE', cookie: adminCookie, input: { confirm: '전체 자료 삭제' } })).res.status).toBe(200);
     expect(state.participants).toEqual([]); expect(state.codes).toEqual([]); expect(state.letters).toEqual([]);
     expect((await request('letters?mode=mine', { cookie: own })).res.status).toBe(410);
-    expect((await request('admin', { cookie: adminCookie })).res.status).toBe(401);
-    expect((await request('admin', { cookie: cookie('admin') })).data).toMatchObject({ event: { phase: 'expired' }, letters: [], participants: [] });
+    expect((await request('admin', { cookie: adminCookie })).data).toMatchObject({ event: { phase: 'expired' }, letters: [], participants: [], participationCodes: [] });
     expect((await request('event')).data).toMatchObject({ phase: 'expired', me: null, ornaments: [], draw: null });
   });
 
-  it('returns an empty expired operator view at exactly 72 hours while keeping anonymous access denied', async () => {
+  it('does not impose a 72-hour deadline on operator or participant reads', async () => {
     const state = memory.state!;
-    write(state, 0, null, '만료되면사라질공개본문'); write(state, 0, 1, '만료되면사라질비밀본문');
-    reveal(state, CLOSE);
-    const deadline = CLOSE + 72 * 60 * 60 * 1000;
-    vi.setSystemTime(deadline - 1);
-    // Mint a current operator session so this checks retention, not the 24-hour cookie expiry.
-    const currentAdmin = cookie('admin');
-    const before = await request('admin', { cookie: currentAdmin });
-    expect(before.res.status).toBe(200);
-    expect(before.data.event.phase).toBe('revealed');
-    expect(before.data.letters).toHaveLength(2); expect(before.data.participants).toHaveLength(4);
-    vi.setSystemTime(deadline);
-    const after = await request('admin', { cookie: currentAdmin });
-    expect(after.res.status).toBe(200);
-    expect(after.data).toMatchObject({ event: { phase: 'expired', ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } }, letters: [], participants: [] });
-    expect(after.res.headers.get('cache-control')).toContain('no-store');
-    expect(JSON.stringify(after.data)).not.toContain('만료되면사라질');
+    write(state, 0, null, '운영자가지우기전까지보존'); reveal(state, CLOSE);
+    vi.setSystemTime(CLOSE + 72 * 60 * 60 * 1000);
+    const result = await request('admin', { cookie: cookie('admin') });
+    expect(result.res.status).toBe(200); expect(result.data.event.expiresAt).toBeNull();
+    expect(result.data.letters[0].body).toBe('운영자가지우기전까지보존');
+    expect(result.data.participants).toHaveLength(4); expect(state.expired).toBe(false);
     expect((await request('admin')).res.status).toBe(401);
   });
 
-  it('returns a safe error if expiration scheduling fails, then retries without extending retention', async () => {
-    vi.setSystemTime(CLOSE);
+  it('masks unexpected storage errors and manually retries reveal without changing its original timestamp', async () => {
     const logger = vi.spyOn(console, 'error').mockImplementation(() => {});
-    memory.start.mockRejectedValueOnce(new Error('credential-that-must-not-leak'));
+    const store = await import('../lib/store');
+    vi.mocked(store.transact).mockRejectedValueOnce(new Error('credential-that-must-not-leak'));
     const adminCookie = cookie('admin');
     const first = await request('admin/reveal', { method: 'POST', cookie: adminCookie });
     expect(first.res.status).toBe(503);
     expect(JSON.stringify(first.data)).not.toContain('credential-that-must-not-leak');
     expect(JSON.stringify(logger.mock.calls)).not.toContain('credential-that-must-not-leak');
-    const originalReveal = memory.state!.revealedAt;
-    vi.setSystemTime(CLOSE + 1000);
+    const revealed = await request('admin/reveal', { method: 'POST', cookie: adminCookie });
+    vi.setSystemTime(OPEN + 1000);
     const retry = await request('admin/reveal', { method: 'POST', cookie: adminCookie });
-    expect(retry.res.status).toBe(200); expect(retry.data.revealedAt).toBe(originalReveal);
-    expect(retry.data.expiresAt).toBe(new Date(CLOSE + 72 * 60 * 60 * 1000).toISOString());
+    expect(retry.res.status).toBe(200); expect(retry.data.revealedAt).toBe(revealed.data.revealedAt);
+    expect(retry.data.expiresAt).toBeNull();
+    expect(memory.start).not.toHaveBeenCalled();
   });
 
   it('responds to unknown routes without exposing runtime details', async () => {
