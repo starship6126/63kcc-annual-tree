@@ -197,7 +197,7 @@ export default function Home() {
     setPanel(null);
     setLocalDemo({ entrants: [...byId.values()], winners: [], drawnAt: `local-experience-${seed}`, seed, engineVersion: 1, status: 'running' });
   }
-  const brand = <span>KCC <span className="brand-year">63대 본부</span></span>;
+  const brand = <img className="home-kcc-logo" src="/kcc-mark-transparent.png" alt="KCC 본부 로고" width="404" height="440" />;
   if (isParticipant && !passwordSetupRequired && localDemo) return <DrawScreen draw={localDemo} demo backLabel="가상 체험을 마치고 트리로 돌아가기" onBack={() => setLocalDemo(null)} />;
   if (isParticipant && !passwordSetupRequired && panel === 'draw' && event?.draw) return <DrawScreen draw={event.draw} onBack={() => setPanel(null)} />;
   return <main className={`home-page photo-home ${isParticipant ? 'home-participant' : 'home-entry'}`}>

@@ -27,8 +27,8 @@
 .photo-home.home-page .scene-art img { position: absolute; top: 50%; left: 50%; width: calc(var(--home-art-height) * 16 / 9); height: var(--home-art-height); max-width: none; object-fit: fill; object-position: center; transform: translate(-50%, -50%); }
 .photo-home.home-page .scene-shade { position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, rgba(2,14,18,.38), transparent 40%), linear-gradient(0deg, rgba(2,10,14,.55), transparent 18%); pointer-events: none; }
 .photo-home.home-page .site-header { position: absolute; inset: 0 0 auto; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 20px; height: 76px; min-height: 0; padding: 12px 5%; border: 0; background: transparent; }
-.photo-home.home-page .brand { gap: 10px; font-family: 'Noto Sans KR', sans-serif; font-size: 20px; font-weight: 600; text-shadow: 0 2px 10px #001014; }
-.photo-home.home-page .brand-year { margin-left: 2px; color: #c8d2d0; font-size: 12px; font-weight: 400; }
+.photo-home.home-page .brand { min-width: 44px; min-height: 44px; }
+.photo-home.home-page .home-kcc-logo { display: block; width: 40px; height: 44px; object-fit: contain; background: transparent; filter: invert(1); }
 .photo-home.home-page .header-nav { display: flex; flex: 0 0 auto; align-items: center; gap: 12px; margin-left: auto; margin-right: 12px; }
 .photo-home.home-page .header-nav button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: #e4e9e2; font-size: 14px; line-height: 1.5; text-shadow: 0 1px 6px #001014; }
 .photo-home.home-page .header-nav button:hover { background: rgba(2,16,20,.55); color: #fff2d5; }
@@ -61,8 +61,7 @@
 .photo-home.home-page .toast { z-index: 8; }
 @media (max-width: 760px), (max-aspect-ratio: 4 / 5) {
   .photo-home.home-page .site-header { height: 64px; gap: 12px; padding: 10px 16px; }
-  .photo-home.home-page .brand { gap: 8px; font-size: 18px; }
-  .photo-home.home-page .brand-year { font-size: 11px; }
+  .photo-home.home-page .home-kcc-logo { width: 36px; height: 40px; }
   .photo-home.home-page .header-join { max-width: 132px; min-height: 44px; padding: 6px 10px; font-size: 12px; }
   .photo-home.home-page .header-nav { position: absolute; top: 64px; right: 16px; bottom: auto; left: auto; width: 116px; grid-area: auto; display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin: 0; }
   .photo-home.home-page .header-nav button { justify-content: flex-start; width: 116px; min-height: 44px; padding: 8px; border: 1px solid rgba(244,236,222,.1); background: rgba(2,16,20,.5); font-size: 14px; }
@@ -99,16 +98,18 @@
 .photo-home.home-page .inbox-count { position: absolute; top: -4px; right: -4px; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border: 1px solid #102324; border-radius: 10px; background: #dfcba7; color: #18302c; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 16px; text-shadow: none; pointer-events: none; }
 
 /* The picker previews the same photographic ornaments placed on the tree. */
-.photo-home .ornament-picker button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 108px; padding: 8px 4px; }
+.photo-home .ornament-picker > div { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.photo-home .ornament-picker button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 100%; min-width: 0; height: 108px; padding: 8px 4px; }
 .photo-home .ornament-picker button > .ornament-icon { flex: 0 0 62px; width: 100%; height: 62px; object-fit: contain; }
-.photo-home .ornament-picker-label { max-width: 100%; color: var(--text-secondary); font-size: 11px; font-weight: 400; line-height: 1.4; text-align: center; white-space: nowrap; }
+.photo-home .ornament-picker-label { max-width: 100%; color: var(--text-secondary); font-size: 11px; font-weight: 400; line-height: 1.4; text-align: center; white-space: normal; word-break: keep-all; }
 .photo-home .ornament-picker .ornament-check { top: 5px; right: 5px; bottom: auto; }
 .photo-home .home-auth-form { gap: 16px; }
 .photo-home .home-auth-help { margin-top: 16px; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
 .photo-home .home-auth-switch { display: block; min-height: 44px; margin: 8px auto 0; padding: 8px 12px; border-radius: 8px; background: transparent; color: var(--text-secondary); font-size: 14px; line-height: 1.5; text-align: center; }
 .photo-home .home-auth-switch:hover:not(:disabled) { background: rgba(244,236,222,.06); color: var(--text); }
 @media (max-width: 760px) {
-  .photo-home .ornament-picker button { height: 100px; }
-  .photo-home .ornament-picker button > .ornament-icon { flex-basis: 56px; height: 56px; }
+  .photo-home .ornament-picker > div { gap: 6px; }
+  .photo-home .ornament-picker button { gap: 4px; height: 92px; padding: 4px; }
+  .photo-home .ornament-picker button > .ornament-icon { flex-basis: 44px; height: 44px; }
   .photo-home .ornament-picker-label { font-size: 12px; }
 }

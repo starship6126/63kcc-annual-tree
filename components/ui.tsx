@@ -22,7 +22,7 @@ export function Modal({ title, onClose, children, wide = false, className = '', 
 }
 
 export const ornamentNames: Record<Ornament, string> = { bauble: '루비 볼', star: '골드 텍스처', heart: '레드 글리터', gift: '리본', bell: '골드 드롭', snow: '골드 볼' };
-export const ornamentKinds: Ornament[] = ['bauble', 'star', 'heart', 'gift', 'bell', 'snow'];
+export const ornamentKinds: Ornament[] = ['bauble', 'heart', 'gift', 'bell', 'snow'];
 
 export function OrnamentIcon({ kind, className = '' }: { kind: Ornament; className?: string }) {
   return <StageOrnament kind={kind} className={`ornament-icon ${className}`} />;
