@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readState, transact } from '@/lib/store';
-import { attemptAdmission } from '@/lib/admission';
-import { deleteUnusedParticipationCodes, issueParticipationCodes, participationCodeInventory } from '@/lib/participation-codes';
-import { participationCodeCsv } from '@/lib/participation-code-csv';
-import { AppError, assertAlive, deleteManagedLetter, drawWinners, eraseEvent, eventView, finishDraw, getLetter, isDrawDue, isReadingOpen, listLetters, memberFor, removeLetter, removeParticipant, reveal, safeDraw, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle, type State } from '@/lib/domain';
-import { digest, equal, isParticipationCode, normalizeCode, PRIVATE_ADMIN_SESSION_MS, readSession, signSession } from '@/lib/security';
+import { isLoginBlocked, recordLoginFailure, takeAccountAuthBurst } from '@/lib/admission';
+import { completeLogin, normalizeLoginNickname, passwordInput, passwordSnapshot, setAccountPassword, signupAccount } from '@/lib/account-auth';
+import { hashPassword, verifyPassword } from '@/lib/passwords';
+import { participantCsv } from '@/lib/participant-csv';
+import { AppError, assertAlive, deleteManagedLetter, drawWinners, eraseEvent, eventView, finishDraw, getLetter, isDrawDue, isReadingOpen, listLetters, memberForSession, memberSessionSubject, resolveMemberSession, removeLetter, removeParticipant, reveal, safeDraw, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle, type Member, type State } from '@/lib/domain';
+import { digest, equal, PRIVATE_ADMIN_SESSION_MS, readSession, signSession } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -17,7 +18,7 @@ function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store, max-age=0', 'Vary': 'Cookie' } });
 }
 function identities(req: NextRequest) {
-  return { memberId: readSession(req.cookies.get(MEMBER_COOKIE)?.value, 'member'),
+  return { memberSubject: readSession(req.cookies.get(MEMBER_COOKIE)?.value, 'member'),
     isAdmin: readSession(req.cookies.get(ADMIN_COOKIE)?.value, 'admin') === 'operator' };
 }
 function admin(req: NextRequest) { if (!identities(req).isAdmin) throw new AppError(401, '운영자 로그인이 필요해요.'); }
@@ -25,7 +26,12 @@ function privateAdmin(req: NextRequest) {
   admin(req);
   if (readSession(req.cookies.get(PRIVATE_ADMIN_COOKIE)?.value, 'private-admin') !== 'operator') throw new AppError(403, '비밀편지 관리 잠금을 먼저 해제해주세요.');
 }
-function member(req: NextRequest, state: State) { return memberFor(state, identities(req).memberId); }
+function member(req: NextRequest, state: State) { return memberForSession(state, identities(req).memberSubject); }
+function memberResponse(value: Member) {
+  return setCookie(json({ me: safeMember(value) }), MEMBER_COOKIE, signSession(memberSessionSubject(value), 'member'), 30 * 24 * 3600);
+}
+function resolvedMemberId(state: State, req: NextRequest) { return resolveMemberSession(state, identities(req).memberSubject)?.id ?? null; }
+function removedCodeAdmission(): never { throw new AppError(410, '참여코드 입장은 종료됐어요. 닉네임과 비밀번호로 로그인하거나 새로 가입해주세요.'); }
 function setCookie(response: NextResponse, key: string, value: string, seconds: number, path = '/') {
   response.cookies.set(key, value, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path, maxAge: seconds });
   return response;
@@ -48,6 +54,10 @@ async function limit(req: NextRequest, namespace: string, requireAlive = false) 
   const allowed = await transact(state => { if (requireAlive) assertAlive(state); return throttle(state, limitKey(req, namespace)); });
   if (!allowed) throw new AppError(429, '잠시 후 다시 시도해주세요.');
 }
+async function limitAccountBurst(req: NextRequest) {
+  const allowed = await transact(state => { assertAlive(state); return takeAccountAuthBurst(state, limitKey(req, 'account-auth')); });
+  if (!allowed) throw new AppError(429, '잠시 후 다시 시도해주세요.');
+}
 async function handleGet(req: NextRequest, path: string[]) {
   const joined = path.join('/');
   if (joined === 'cron/cleanup') {
@@ -57,6 +67,7 @@ async function handleGet(req: NextRequest, path: string[]) {
   }
   const isAdminPreview = path.length === 3 && path[0] === 'admin' && path[1] === 'letters';
   if (path[0] === 'admin') admin(req);
+  if (path[0] === 'admin' && path[1] === 'codes') removedCodeAdmission();
   if (joined === 'admin/private/letters') privateAdmin(req);
   let state = await readState();
   if ((joined === 'event' || joined === 'admin') && isDrawDue(state)) {
@@ -67,20 +78,19 @@ async function handleGet(req: NextRequest, path: string[]) {
     });
   }
   const identity = identities(req);
-  if (joined === 'event') return json(eventView(state, identity.memberId, identity.isAdmin));
-  if (joined === 'admin/codes/export.csv') return new NextResponse(participationCodeCsv(participationCodeInventory(state)), {
-    headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="kcc-participation-codes.csv"',
+  if (joined === 'event') return json(eventView(state, resolvedMemberId(state, req), identity.isAdmin));
+  if (joined === 'admin/participants/export.csv') return new NextResponse(participantCsv(state.expired ? [] : state.participants.map(participant => ({
+    realName: participant.realName, nickname: participant.nickname, passwordSet: Boolean(participant.passwordHash),
+  }))), {
+    headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="kcc-participants.csv"',
       'Cache-Control': 'private, no-store, max-age=0', 'Vary': 'Cookie' },
   });
   if (joined === 'admin') {
     const alive = !state.expired;
-    const total = alive ? state.codes.length : 0;
-    const claimed = alive ? state.codes.filter(code => code.claimedBy !== null).length : 0;
-    return json({ event: eventView(state, identity.memberId, true), codeStats: { total, claimed, available: total - claimed },
-      participationCodes: participationCodeInventory(state),
+    return json({ event: eventView(state, resolvedMemberId(state, req), true),
       letters: alive ? state.letters.filter(l => l.recipientId === null).map(l => ({ id: l.id, body: l.body, ornament: l.ornament,
         recipientId: null, createdAt: l.createdAt, hidden: l.hidden })) : [],
-      participants: alive ? state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName })) : [] });
+      participants: alive ? state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName, passwordSet: Boolean(p.passwordHash) })) : [] });
   }
   assertAlive(state);
   if (joined === 'admin/private/letters') return json({ letters: state.letters.filter(l => l.recipientId !== null).map(l => ({
@@ -117,15 +127,48 @@ async function handleWrite(req: NextRequest, path: string[]) {
     return joined === 'admin/login' ? setCookie(response, PRIVATE_ADMIN_COOKIE, '', 0, '/api/admin') : response;
   }
   const input = await body(req);
-  if (req.method === 'POST' && joined === 'auth') {
-    const code = normalizeCode(input.code);
-    const codeHash = isParticipationCode(code) ? digest(code) : null;
-    const result = await transact(state => attemptAdmission(state, codeHash, input, limitKey(req, 'join')));
-    if (result.kind === 'throttled') throw new AppError(429, '잠시 후 다시 시도해주세요.');
-    if (result.kind === 'invalid') throw new AppError(401, '참여코드를 다시 확인해주세요.');
-    if (result.kind === 'rejected') throw new AppError(result.status, result.message);
-    if (!result.member) return json({ needsRegistration: true });
-    return setCookie(json({ me: safeMember(result.member) }), MEMBER_COOKIE, signSession(result.member.id, 'member'), 30 * 24 * 3600);
+  if (req.method === 'POST' && joined === 'auth') removedCodeAdmission();
+  if (req.method === 'POST' && joined === 'auth/register') {
+    const password = passwordInput(input);
+    await limitAccountBurst(req);
+    const passwordHash = await hashPassword(password);
+    const registered = await transact(state => signupAccount(state, input, passwordHash));
+    return memberResponse(registered);
+  }
+  if (req.method === 'POST' && joined === 'auth/login') {
+    const nickname = normalizeLoginNickname(input.nickname);
+    if (typeof input.password !== 'string' || !input.password.length || input.password.length > 1024)
+      throw new AppError(400, '비밀번호를 입력해주세요.');
+    await limitAccountBurst(req);
+    const state = await readState(); assertAlive(state);
+    const loginKey = limitKey(req, 'account-login');
+    if (isLoginBlocked(state, loginKey, nickname)) throw new AppError(429, '잠시 후 다시 시도해주세요.');
+    const snapshot = passwordSnapshot(state, input.nickname);
+    const verified = await verifyPassword(input.password, snapshot?.passwordHash ?? '');
+    const result = await transact(latest => {
+      assertAlive(latest);
+      if (isLoginBlocked(latest, loginKey, nickname)) return { account: null, throttled: true };
+      const account = verified && snapshot ? completeLogin(latest, snapshot) : null;
+      if (account) return { account, throttled: false };
+      return { account: null, throttled: recordLoginFailure(latest, loginKey, nickname) === 'throttled' };
+    });
+    if (result.throttled) throw new AppError(429, '잠시 후 다시 시도해주세요.');
+    if (!result.account) throw new AppError(401, '닉네임과 비밀번호를 다시 확인해주세요.');
+    return memberResponse(result.account);
+  }
+  if (req.method === 'POST' && joined === 'auth/password') {
+    const password = passwordInput(input);
+    const current = await readState(); assertAlive(current);
+    const account = member(req, current);
+    if (account.passwordHash) throw new AppError(409, '이미 비밀번호가 설정되어 있어요.');
+    const expectedSessionToken = account.sessionToken;
+    await limitAccountBurst(req);
+    const passwordHash = await hashPassword(password);
+    const updated = await transact(state => {
+      assertAlive(state); const latest = member(req, state);
+      return setAccountPassword(state, latest.id, undefined, passwordHash, expectedSessionToken);
+    });
+    return memberResponse(updated);
   }
   if (req.method === 'POST' && joined === 'admin/login') {
     await limit(req, 'operator');
@@ -135,6 +178,24 @@ async function handleWrite(req: NextRequest, path: string[]) {
   }
   if (path[0] === 'admin') {
     admin(req);
+    if (path[1] === 'codes') removedCodeAdmission();
+    if (req.method === 'POST' && path.length === 4 && path[1] === 'participants' && path[3] === 'password') {
+      privateAdmin(req);
+      if (input.confirm !== path[2]) throw new AppError(400, '비밀번호를 초기화할 참여자를 다시 확인해주세요.');
+      const password = passwordInput(input);
+      const current = await readState(); assertAlive(current);
+      const target = current.participants.find(participant => participant.ticketId === path[2]);
+      if (!target) throw new AppError(404, '참여자를 찾을 수 없어요.');
+      const expectedHash = target.passwordHash; const expectedSessionToken = target.sessionToken;
+      const passwordHash = await hashPassword(password);
+      await transact(state => {
+        privateAdmin(req); assertAlive(state);
+        const latest = state.participants.find(participant => participant.ticketId === path[2]);
+        if (!latest) throw new AppError(404, '참여자를 찾을 수 없어요.');
+        setAccountPassword(state, latest.id, expectedHash, passwordHash, expectedSessionToken);
+      });
+      return json({ reset: true });
+    }
     if (joined === 'admin/private/unlock' && req.method === 'POST') {
       await limit(req, 'private', true);
       if (typeof input.pin !== 'string' || !equal(input.pin, '1040')) throw new AppError(403, '비밀편지 관리 비밀번호를 확인해주세요.');
@@ -157,11 +218,6 @@ async function handleWrite(req: NextRequest, path: string[]) {
       if (input.confirm !== path[2]) throw new AppError(400, '삭제할 참여자를 다시 확인해주세요.');
       return json(await transact(state => removeParticipant(state, path[2])));
     }
-    if (req.method === 'POST' && joined === 'admin/codes') {
-      const codes = await transact(state => issueParticipationCodes(state, input.count));
-      return json({ codes });
-    }
-    if (req.method === 'DELETE' && joined === 'admin/codes') return json(await transact(state => deleteUnusedParticipationCodes(state)));
     if (req.method === 'PATCH' && joined === 'admin/settings') {
       const writing = Object.hasOwn(input, 'writingOpen');
       const reading = Object.hasOwn(input, 'readingOpen');
@@ -170,7 +226,7 @@ async function handleWrite(req: NextRequest, path: string[]) {
         assertAlive(state);
         if (reading) setReadingOpen(state, input.readingOpen as boolean);
         if (writing) setWritingOpen(state, input.writingOpen as boolean);
-        return eventView(state, identities(req).memberId, true);
+        return eventView(state, resolvedMemberId(state, req), true);
       });
       return json({ event });
     }
@@ -198,17 +254,17 @@ async function handleWrite(req: NextRequest, path: string[]) {
     }
   }
   if (path[0] === 'letters') {
-    const { memberId } = identities(req);
-    if (!memberId) throw new AppError(401, '참여코드로 먼저 입장해주세요.');
+    const { memberSubject } = identities(req);
+    if (!memberSubject) throw new AppError(401, '로그인 후 이용해주세요.');
     if (req.method === 'POST' && path.length === 1) {
-      const letter = await transact(state => { const p = memberFor(state, memberId); return saveLetter(state, p.id, input); });
+      const letter = await transact(state => { const p = member(req, state); return saveLetter(state, p.id, input); });
       return json({ letter: { id: letter.id } }, 201);
     }
     if (req.method === 'PATCH' && path.length === 2) {
-      await transact(state => saveLetter(state, memberId, input, path[1])); return json({ ok: true });
+      await transact(state => saveLetter(state, member(req, state).id, input, path[1])); return json({ ok: true });
     }
     if (req.method === 'DELETE' && path.length === 2) {
-      await transact(state => removeLetter(state, memberId, path[1])); return json({ ok: true });
+      await transact(state => removeLetter(state, member(req, state).id, path[1])); return json({ ok: true });
     }
   }
   throw new AppError(404, '요청을 찾을 수 없어요.');

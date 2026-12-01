@@ -798,3 +798,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .admin-private-lock:hover, .admin-private-lock:focus-visible { opacity: 1; background: var(--surface); }
 .admin-private-modal .admin-private-route { margin: 16px 0; }
 .admin-private-modal .moderation-list > .letter-item:first-child { padding-top: 0; }
+
+/* Member administration replaces the former invitation-code inventory. */
+.admin-members-card { grid-column: 1 / -1; }
+.admin-member-table { min-width: 620px; }
+.admin-member-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

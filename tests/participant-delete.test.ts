@@ -21,8 +21,8 @@ describe('removing one participant from an event', () => {
     for (const id of [outgoing.id, sent.id, self.id, incoming.id]) expect(eventView(state, null, false).ornaments.map(ornament => ornament.id)).not.toContain(id);
     expect(eventView(state, target.id, false).me).toBeNull();
     expect(() => memberFor(state, target.id)).toThrow(expect.objectContaining({ status: 401 }));
-    expect(() => register(state, target.codeHash, { realName: '재등록', nickname: '다시등록' }, OPEN)).toThrow(expect.objectContaining({ status: 401 }));
-    expect(register(state, before.participants[1].codeHash, {}, OPEN)?.id).toBe(before.participants[1].id);
+    expect(() => register(state, target.codeHash!, { realName: '재등록', nickname: '다시등록' }, OPEN)).toThrow(expect.objectContaining({ status: 401 }));
+    expect(register(state, before.participants[1].codeHash!, {}, OPEN)?.id).toBe(before.participants[1].id);
   });
 
   it('blocks removing a running entrant before any account, mail or code mutation', () => {

@@ -1,167 +1,86 @@
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eraseEvent, initialState, type State } from '../lib/domain';
-import * as security from '../lib/security';
-import { OPEN } from './fixtures';
+import { eraseEvent, type State } from '../lib/domain';
+import { digest, signSession } from '../lib/security';
+import { fixture, OPEN, write } from './fixtures';
 
-const memory = vi.hoisted(() => ({ state: null as State | null, version: 0, writes: 0, conflicts: 0 }));
-vi.mock('../lib/store', async importOriginal => {
-  const store = await importOriginal<typeof import('../lib/store')>();
-  const adapter = {
-    async read() { return { state: structuredClone(memory.state!), etag: String(memory.version) }; },
-    async write(state: State, etag: string | null) {
-      memory.writes++;
-      if (memory.conflicts > 0) { memory.conflicts--; memory.version++; throw new Error('Precondition failed'); }
-      if (etag !== String(memory.version)) throw new Error('Precondition failed');
-      memory.state = structuredClone(state); memory.version++;
-    },
-  };
-  return { readState: () => store.readState(adapter), transact: (fn: (state: State) => unknown) => store.transact(fn, adapter) };
-});
-
+const memory = vi.hoisted(() => ({ state: null as State | null, reads: 0, writes: 0 }));
+vi.mock('../lib/store', () => ({
+  readState: vi.fn(async () => { memory.reads++; return memory.state!; }),
+  transact: vi.fn(async (fn: (state: State) => unknown) => { memory.writes++; return fn(memory.state!); }),
+}));
 import { GET } from '../app/api/[...path]/route';
 
 const HOST = 'https://kcc.example';
-const operator = () => `kcc_admin=${security.signSession('operator', 'admin')}`;
-async function request(path: string, options: { cookie?: string; input?: unknown; method?: 'GET' | 'POST' } = {}) {
-  const method = options.method || 'GET';
+const operator = () => `kcc_admin=${signSession('operator', 'admin')}`;
+async function request(path: string, method = 'GET', cookie?: string, input: unknown = {}, origin: string | null = HOST) {
   const headers: Record<string, string> = {};
-  if (options.cookie) headers.cookie = options.cookie;
-  if (method === 'POST') headers.origin = HOST;
+  if (cookie) headers.cookie = cookie;
+  if (method !== 'GET' && origin !== null) headers.origin = origin;
   const req = new NextRequest(`${HOST}/api/${path}`, { method, headers,
-    ...(method === 'POST' ? { body: JSON.stringify(options.input ?? {}) } : {}),
+    ...(method !== 'GET' ? { body: JSON.stringify(input) } : {}),
   });
   const res = await GET(req, { params: Promise.resolve({ path: path.split('/') }) });
   return { res, data: await res.json() };
 }
-async function generate(count: unknown = 50) {
-  return request('admin/codes', { method: 'POST', cookie: operator(), input: { count } });
-}
-
 beforeEach(() => {
   vi.stubEnv('SESSION_SECRET', 'testing-only-32-character-session-secret');
   vi.stubEnv('ADMIN_KEY', 'operator-test-key');
-  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(OPEN - 24 * 60 * 60 * 1000);
-  memory.state = initialState(); memory.version = 0; memory.writes = 0; memory.conflicts = 0;
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(OPEN);
+  memory.state = fixture(); memory.reads = 0; memory.writes = 0;
+  memory.state.codes.push({ id: 'legacy-code-id', hash: digest('AB2CD'), claimedBy: memory.state.participants[0].id, encryptedCode: 'legacy-encrypted-code' });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
-describe('organizer participation-code preregistration', () => {
-  it('keeps code generation and inventory operator-only', async () => {
-    const memberSession = `kcc_admin=${security.signSession('someone', 'member')}`;
-    for (const cookie of [undefined, memberSession]) {
-      expect((await request('admin/codes', { method: 'POST', cookie, input: { count: 50 } })).res.status).toBe(401);
-      const inventory = await request('admin', { cookie });
-      expect(inventory.res.status).toBe(401); expect(inventory.data).not.toHaveProperty('codeStats');
+describe('retired participation-code administration', () => {
+  const endpoints = [
+    ['GET', 'admin/codes'], ['POST', 'admin/codes'], ['DELETE', 'admin/codes/legacy-code-id'],
+    ['GET', 'admin/codes/export.csv'],
+  ];
+  it.each(endpoints)('requires a strict operator session before disclosing retirement: %s %s', async (method, path) => {
+    for (const cookie of [undefined, `kcc_admin=${signSession('operator', 'member')}`, `kcc_admin=${signSession('not-operator', 'admin')}`]) {
+      const result = await request(path, method, cookie, { count: 2, confirm: 'legacy-code-id' });
+      expect(result.res.status).toBe(401); expect(result.data).not.toHaveProperty('codes');
     }
-    expect(memory.state!.codes).toEqual([]); expect(memory.writes).toBe(0);
+    expect(memory.reads).toBe(0); expect(memory.writes).toBe(0);
   });
 
-  it('preregisters 50 mixed five-character codes and recovers their encrypted inventory after a refresh', async () => {
-    const generated = await generate();
-    expect(generated.res.status).toBe(200); expect(generated.data.codes).toHaveLength(50);
-    expect(new Set(generated.data.codes).size).toBe(50);
-    expect(generated.data.codes.every((code: string) => /^(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{5}$/.test(code))).toBe(true);
-    const stored = memory.state!;
-    expect(stored.codes).toHaveLength(50); expect(stored.participants).toEqual([]);
-    expect(stored.codes.every(code => code.claimedBy === null)).toBe(true);
-    const serialized = JSON.stringify(stored);
-    for (const code of generated.data.codes as string[]) {
-      expect(stored.codes.some(record => record.hash === security.digest(security.normalizeCode(code)))).toBe(true);
-      expect(serialized).not.toContain(JSON.stringify(code));
-      expect(stored.codes.find(record => record.hash === security.digest(code))?.encryptedCode).toBeTruthy();
-    }
-    const inventory = await request('admin', { cookie: operator() });
-    expect(inventory.data.codeStats).toEqual({ total: 50, claimed: 0, available: 50 });
-    expect(inventory.data.event.phase).toBe('writing');
-    expect(inventory.data.participationCodes.map((record: { code: string }) => record.code)).toEqual(generated.data.codes);
-    expect(inventory.data.participationCodes.every((record: { used: boolean; realName: string | null; nickname: string | null }) => !record.used && record.realName === null && record.nickname === null)).toBe(true);
-    expect((await request('admin', { cookie: operator() })).data.participationCodes).toEqual(inventory.data.participationCodes);
-    expect(Object.keys(inventory.data)).not.toContain('codes');
-  });
-
-  it('counts actual code claims once and preserves inventory when the same person returns', async () => {
-    const generated = await generate(3); const code = generated.data.codes[0];
-    expect((await request('auth', { method: 'POST', input: { code } })).data).toEqual({ needsRegistration: true });
-    expect((await request('admin', { cookie: operator() })).data.codeStats).toEqual({ total: 3, claimed: 0, available: 3 });
-    const joined = await request('auth', { method: 'POST', input: { code, realName: '김참여', nickname: '겨울별' } });
-    expect(joined.res.status).toBe(200); expect(joined.data.me.nickname).toBe('겨울별');
-    const afterJoin = await request('admin', { cookie: operator() });
-    expect(afterJoin.data.codeStats).toEqual({ total: 3, claimed: 1, available: 2 });
-    const returned = await request('auth', { method: 'POST', input: { code } });
-    expect(returned.data.me.id).toBe(joined.data.me.id);
-    expect((await request('admin', { cookie: operator() })).data.codeStats).toEqual(afterJoin.data.codeStats);
-    expect(memory.state!.participants).toHaveLength(1);
-    const adminText = JSON.stringify(afterJoin.data);
-    expect(afterJoin.data.participationCodes[0]).toMatchObject({ code, used: true, realName: '김참여', nickname: '겨울별', legacy: false });
-    expect(afterJoin.data.participants[0]).toMatchObject({ realName: '김참여', nickname: '겨울별' });
-    for (const secret of [security.digest(security.normalizeCode(code)), joined.data.me.id, 'claimedBy', 'codeHash', 'encryptedCode']) expect(adminText).not.toContain(secret);
-  });
-
-  it('never adds code inventory or credentials to public event responses', async () => {
-    const generated = await generate(2);
-    await request('auth', { method: 'POST', input: { code: generated.data.codes[0], realName: '공개금지실명', nickname: '공개금지별명' } });
-    const event = await request('event');
-    expect(event.res.status).toBe(200);
-    for (const key of ['codeStats', 'participationCodes', 'codes', 'claimedBy', 'codeHash', 'encryptedCode']) expect(event.data).not.toHaveProperty(key);
-    const serialized = JSON.stringify(event.data);
-    expect(serialized).not.toContain('공개금지실명'); expect(serialized).not.toContain('공개금지별명');
-    for (const code of generated.data.codes as string[]) {
-      expect(serialized).not.toContain(code); expect(serialized).not.toContain(security.digest(security.normalizeCode(code)));
-    }
-  });
-
-  it.each([0, -1, 101, 1.5, '2', 'invalid', true, false, null, {}, []])('rejects invalid count %j without changing stored data', async count => {
-    await generate(2); const before = structuredClone(memory.state); const writes = memory.writes;
-    const result = await generate(count);
-    expect(result.res.status).toBe(400); expect(memory.state).toEqual(before); expect(memory.writes).toBe(writes);
-  });
-
-  it('skips collisions against both existing codes and codes being generated in the same batch', async () => {
-    const old = 'A1B2C'; const first = 'D3E4F'; const second = 'G5H6J';
-    memory.state!.codes.push({ hash: security.digest(security.normalizeCode(old)), claimedBy: null });
-    vi.spyOn(security, 'newCode').mockReturnValueOnce(old).mockReturnValueOnce(first).mockReturnValueOnce(first).mockReturnValueOnce(second);
-    const generated = await generate(2);
-    expect(generated.res.status).toBe(200); expect(generated.data.codes).toEqual([first, second]);
-    expect(new Set(memory.state!.codes.map(code => code.hash)).size).toBe(3);
-  });
-
-  it('does not commit a partial batch if cryptographic code generation repeatedly collides', async () => {
-    const old = 'A1B2C'; const fresh = 'D3E4F';
-    memory.state!.codes.push({ hash: security.digest(security.normalizeCode(old)), claimedBy: null });
+  it.each(endpoints)('returns 410 without accessing or mutating stored legacy codes: %s %s', async (method, path) => {
     const before = structuredClone(memory.state);
-    const generator = vi.spyOn(security, 'newCode').mockReturnValue(old).mockReturnValueOnce(fresh);
-    const generated = await generate(2);
-    expect(generated.res.status).toBe(503); expect(generated.data).not.toHaveProperty('codes');
-    expect(memory.state).toEqual(before); expect(memory.writes).toBe(0);
-    expect(generator.mock.calls.length).toBeGreaterThan(1); expect(generator.mock.calls.length).toBeLessThanOrEqual(64);
+    const result = await request(path, method, operator(), { count: 50, confirm: 'legacy-code-id' });
+    expect(result.res.status).toBe(410); expect(result.data).toEqual({ error: expect.any(String) });
+    expect(result.res.headers.get('cache-control')).toBe('private, no-store, max-age=0');
+    expect(result.res.headers.get('vary')).toBe('Cookie');
+    expect(result.res.headers.get('set-cookie')).toBeNull();
+    expect(memory.state).toEqual(before); expect(memory.reads).toBe(0); expect(memory.writes).toBe(0);
+    for (const secret of ['AB2CD', 'legacy-code-id', 'legacy-encrypted-code', digest('AB2CD')]) expect(JSON.stringify(result.data)).not.toContain(secret);
   });
 
-  it('returns only the batch that was committed after a concurrent storage conflict', async () => {
-    const rejected = 'A1B2C'; const committed = 'D3E4F';
-    vi.spyOn(security, 'newCode').mockReturnValueOnce(rejected).mockReturnValueOnce(committed);
-    memory.conflicts = 1;
-    const generated = await generate(1);
-    expect(generated.res.status).toBe(200); expect(generated.data.codes).toEqual([committed]);
-    expect(memory.writes).toBe(2);
-    expect(memory.state!.codes).toHaveLength(1);
-    expect(memory.state!.codes[0]).toMatchObject({ hash: security.digest(committed), claimedBy: null, createdAt: new Date(Date.now()).toISOString() });
-    expect(security.decryptCode(memory.state!.codes[0].encryptedCode!)).toBe(committed);
-    expect((await request('admin', { cookie: operator() })).data.participationCodes[0].code).toBe(committed);
+  it('still rejects cross-site code writes before they can reach retirement handling', async () => {
+    for (const origin of [null, 'https://attacker.example']) {
+      expect((await request('admin/codes', 'POST', operator(), { count: 50 }, origin)).res.status).toBe(403);
+      expect((await request('admin/codes/legacy-code-id', 'DELETE', operator(), { confirm: 'legacy-code-id' }, origin)).res.status).toBe(403);
+    }
+    expect(memory.reads).toBe(0); expect(memory.writes).toBe(0);
   });
 
-  it('retains inventory across calendar dates and reports zero inventory after manual data erasure', async () => {
-    await generate(3);
-    vi.setSystemTime(Date.parse('2027-01-01T12:00:00+09:00'));
-    expect((await request('admin', { cookie: operator() })).data.codeStats).toEqual({ total: 3, claimed: 0, available: 3 });
+  it('omits every inventory field from the live operator DTO and exposes only a password-set boolean', async () => {
+    const letter = write(memory.state!, 0, null, '운영진공개본문');
+    const result = await request('admin', 'GET', operator());
+    expect(result.res.status).toBe(200); expect(result.data.letters[0]).toMatchObject({ id: letter.id, body: '운영진공개본문' });
+    expect(result.data.participants).toEqual(memory.state!.participants.map(p => ({ id: p.ticketId, realName: p.realName, nickname: p.nickname, passwordSet: false })));
+    for (const key of ['codes', 'codeStats', 'participationCodes']) expect(result.data).not.toHaveProperty(key);
+    const text = JSON.stringify(result.data);
+    for (const secret of ['legacy-code-id', 'legacy-encrypted-code', digest('AB2CD'), 'claimedBy', 'codeHash', 'passwordHash', 'sessionToken']) expect(text).not.toContain(secret);
+    expect(memory.writes).toBe(0);
+  });
+
+  it('keeps retired APIs retired after erasure and returns an empty operator DTO without inventory', async () => {
     eraseEvent(memory.state!);
-    const inventory = await request('admin', { cookie: operator() });
-    expect(inventory.res.status).toBe(200); expect(inventory.data.event.phase).toBe('expired');
-    expect(inventory.data.codeStats).toEqual({ total: 0, claimed: 0, available: 0 });
-    expect(inventory.data.participationCodes).toEqual([]);
-    expect(memory.state!.codes).toEqual([]);
-    const generated = await generate(1);
-    expect(generated.res.status).toBe(410); expect(generated.data).not.toHaveProperty('codes');
-    expect(memory.state!.codes).toEqual([]);
+    expect((await request('admin/codes', 'POST', operator(), { count: 1 })).res.status).toBe(410);
+    expect(memory.reads).toBe(0); expect(memory.writes).toBe(0);
+    const result = await request('admin', 'GET', operator());
+    expect(result.data).toMatchObject({ event: { phase: 'expired' }, letters: [], participants: [] });
+    for (const key of ['codes', 'codeStats', 'participationCodes']) expect(result.data).not.toHaveProperty(key);
   });
 });

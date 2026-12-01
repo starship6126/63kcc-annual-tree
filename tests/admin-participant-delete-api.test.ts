@@ -113,7 +113,7 @@ describe('operator deletes one participant atomically', () => {
     expect(event.data.draw.entrants.find((ticket: { id: string }) => ticket.id === entrant.ticketId).realName).toBe(entrant.realName);
   });
 
-  it('invalidates a signed member session and prevents the deleted participation code from registering again', async () => {
+  it('invalidates a deleted member session and keeps retired participation-code admission disabled', async () => {
     const state = memory.state!; const target = state.participants[0]; const oldCookie = attendee();
     const code = 'AB2CD'; target.codeHash = digest(code); state.codes[0].hash = target.codeHash;
     const letter = write(state, 0);
@@ -121,7 +121,7 @@ describe('operator deletes one participant atomically', () => {
     expect((await request('event', { cookie: oldCookie })).data.me).toBeNull();
     for (const path of ['letters?mode=mine', 'people?q=실명', `letters/${letter.id}`]) expect((await request(path, { cookie: oldCookie })).status).toBe(401);
     const reenter = await request('auth', { method: 'POST', input: { code, realName: '재등록', nickname: '다시별명' } });
-    expect(reenter.status).toBe(401); expect(memory.state!.participants.some(member => member.id === target.id)).toBe(false);
+    expect(reenter.status).toBe(410); expect(memory.state!.participants.some(member => member.id === target.id)).toBe(false);
     expect((await remove(target.ticketId)).status).toBe(404);
   });
 

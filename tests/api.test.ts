@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eraseEvent, initialState, purgeExpired, reveal, type State } from '../lib/domain';
-import { digest, signSession } from '../lib/security';
+import { digest, readSession, signSession } from '../lib/security';
 import { CLOSE, OPEN, fixture, write } from './fixtures';
 
 const memory = vi.hoisted(() => ({ state: null as State | null, start: vi.fn() }));
@@ -72,7 +72,7 @@ describe('route-level disclosure and authorization', () => {
     expect(JSON.stringify(after.data)).not.toContain(legacy.id);
     const privateList = await request('admin/private/letters', { cookie: `${cookie('admin')}; kcc_private_admin=${signSession('operator', 'private-admin')}` });
     expect(privateList.data.letters).toHaveLength(1); expect(privateList.data.letters[0]).toMatchObject({ id: legacy.id, body: '', recipientId: 'private', senderName: '실명0', recipientName: '실명1' });
-    expect(after.data.participants).toEqual(state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName })));
+    expect(after.data.participants).toEqual(state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName, passwordSet: false })));
     for (const secret of ['개인편지비밀', 'authorId', 'codeHash', state.participants[0].id]) expect(JSON.stringify(after.data)).not.toContain(secret);
   });
 
@@ -133,90 +133,61 @@ describe('write endpoints and safe errors', () => {
   });
 
   it('blocks oversized and malformed JSON bodies with explicit client errors', async () => {
-    expect((await request('auth', { method: 'POST', raw: 'x'.repeat(16001) })).res.status).toBe(413);
-    for (const raw of ['{', '[]', 'null', '10']) expect((await request('auth', { method: 'POST', raw })).res.status).toBe(400);
+    expect((await request('auth/register', { method: 'POST', raw: 'x'.repeat(16001) })).res.status).toBe(413);
+    for (const raw of ['{', '[]', 'null', '10']) expect((await request('auth/register', { method: 'POST', raw })).res.status).toBe(400);
   });
 
-  it('supports participation registration/resume with an HttpOnly same-site cookie', async () => {
-    const code = '0123456789ABCDEF'; memory.state = initialState();
-    memory.state.codes.push({ hash: digest(code), claimedBy: null });
-    expect((await request('auth', { method: 'POST', input: { code } })).data).toEqual({ needsRegistration: true });
-    const registration = await request('auth', { method: 'POST', input: { code: '0123-4567-89ab-cdef', realName: '김이름', nickname: '익명별명' } });
-    expect(registration.res.status).toBe(200);
-    expect(registration.data.me).toEqual({ id: memory.state.participants[0].id, realName: '김이름', nickname: '익명별명' });
-    const setCookie = registration.res.headers.get('set-cookie')!;
-    expect(setCookie).toContain('HttpOnly'); expect(setCookie).toContain('SameSite=strict');
-    expect(setCookie).toContain('Max-Age=2592000');
-    const resume = await request('auth', { method: 'POST', input: { code } });
-    expect(resume.data.me.id).toBe(registration.data.me.id);
-    expect(memory.state.participants).toHaveLength(1);
-    expect((await request('auth', { method: 'POST', input: { code: 'bad' } })).res.status).toBe(401);
-  });
-
-  it('throttles repeated failed code attempts instead of accepting unlimited guesses', async () => {
-    for (let i = 0; i < 10; i++) expect((await request('auth', { method: 'POST', input: { code: 'bad' } })).res.status).toBe(401);
-    expect((await request('auth', { method: 'POST', input: { code: 'bad' } })).res.status).toBe(429);
-  });
-
-  it('admits 50 attendees checking, registering, and resuming through the same venue WiFi', async () => {
-    memory.state = initialState();
-    const codes = Array.from({ length: 50 }, (_, index) => (index + 1).toString(16).padStart(16, '0').toUpperCase());
-    memory.state.codes = codes.map(code => ({ hash: digest(code), claimedBy: null }));
-    const forwardedFor = '203.0.113.7';
-    const ids = new Set<string>();
-    for (const [index, code] of codes.entries()) {
-      const verified = await request('auth', { method: 'POST', forwardedFor, input: { code } });
-      expect(verified.res.status).toBe(200); expect(verified.data).toEqual({ needsRegistration: true });
-      const signup = await request('auth', { method: 'POST', forwardedFor, input: { code, realName: `참가자${index}`, nickname: `눈꽃${index}` } });
-      expect(signup.res.status).toBe(200); ids.add(signup.data.me.id);
-      const resume = await request('auth', { method: 'POST', forwardedFor, input: { code } });
-      expect(resume.res.status).toBe(200); expect(resume.data.me.id).toBe(signup.data.me.id);
-    }
-    expect(ids.size).toBe(50); expect(memory.state.participants).toHaveLength(50);
-    expect(memory.state.attempts.filter(record => !record.key.endsWith(':burst'))).toEqual([]);
-  });
-
-  it('keeps invalid guesses throttled while valid codes still admit people on the same IP', async () => {
+  it('retires code admission without checking or changing even a valid claimed code', async () => {
     const code = '0123456789ABCDEF';
-    memory.state = initialState(); memory.state.codes.push({ hash: digest(code), claimedBy: null });
-    const forwardedFor = '203.0.113.7';
-    for (let index = 0; index < 10; index++) expect((await request('auth', { method: 'POST', forwardedFor, input: { code: 'bad' } })).res.status).toBe(401);
-    expect((await request('auth', { method: 'POST', forwardedFor, input: { code: 'FFFFFFFFFFFFFFFF' } })).res.status).toBe(429);
-    expect((await request('auth', { method: 'POST', forwardedFor, input: { code } })).data).toEqual({ needsRegistration: true });
-    const signup = await request('auth', { method: 'POST', forwardedFor, input: { code, realName: '참가자', nickname: '겨울밤' } });
+    memory.state!.codes.push({ hash: digest(code), claimedBy: memory.state!.participants[0].id });
+    const before = structuredClone(memory.state);
+    const store = await import('../lib/store'); vi.mocked(store.readState).mockClear(); vi.mocked(store.transact).mockClear();
+    for (const input of [{ code }, { code, realName: '김이름', nickname: '예전입장' }, { code: 'bad' }]) {
+      const result = await request('auth', { method: 'POST', input });
+      expect(result.res.status).toBe(410); expect(result.data).not.toHaveProperty('me');
+      expect(result.res.headers.get('set-cookie')).toBeNull();
+    }
+    expect(memory.state).toEqual(before); expect(store.readState).not.toHaveBeenCalled(); expect(store.transact).not.toHaveBeenCalled();
+  });
+
+  it.each(['x', '7', '한'])('allows a one-character password %j and resumes using nickname/password with an opaque HttpOnly session', async password => {
+    memory.state = initialState();
+    const signup = await request('auth/register', { method: 'POST', input: { realName: '김이름', nickname: '겨울별', password, passwordConfirm: password } });
     expect(signup.res.status).toBe(200);
-    expect((await request('auth', { method: 'POST', forwardedFor, input: { code } })).data.me.id).toBe(signup.data.me.id);
-    // A success neither spends nor resets the shared failure budget.
-    const failures = memory.state.attempts.filter(record => !record.key.endsWith(':burst')); expect(failures).toHaveLength(1); expect(failures[0].count).toBe(11);
-    expect((await request('auth', { method: 'POST', forwardedFor, input: { code: 'FFFFFFFFFFFFFFFF' } })).res.status).toBe(429);
-    vi.setSystemTime(OPEN + 15 * 60 * 1000);
-    expect((await request('auth', { method: 'POST', forwardedFor, input: { code: 'FFFFFFFFFFFFFFFF' } })).res.status).toBe(401);
+    expect(signup.data).toEqual({ me: { id: memory.state.participants[0].id, realName: '김이름', nickname: '겨울별' } });
+    const session = signup.res.headers.get('set-cookie')!;
+    expect(session).toContain('HttpOnly'); expect(session).toContain('SameSite=strict'); expect(session).toContain('Max-Age=2592000');
+    const encoded = session.match(/kcc_member=([^;]+)/)![1];
+    const subject = readSession(decodeURIComponent(encoded), 'member');
+    expect(subject).toBe(memory.state.participants[0].sessionToken); expect(subject).not.toBe(memory.state.participants[0].id);
+    const login = await request('auth/login', { method: 'POST', input: { nickname: '겨울별', password } });
+    expect(login.res.status).toBe(200); expect(login.data.me.id).toBe(signup.data.me.id);
+    expect(memory.state.participants).toHaveLength(1);
+    const cookie = session.split(';')[0];
+    expect((await request('event', { cookie })).data).toMatchObject({ me: signup.data.me, passwordSetupRequired: false });
+    for (const secret of ['passwordHash', 'sessionToken', memory.state.participants[0].passwordHash, subject]) expect(JSON.stringify(signup.data)).not.toContain(secret);
   });
 
-  it('does not charge the shared IP for a valid code with invalid or duplicate registration names', async () => {
-    const code = '0123456789ABCDEF'; memory.state!.codes.push({ hash: digest(code), claimedBy: null });
-    expect((await request('auth', { method: 'POST', input: { code, realName: '가', nickname: '새별명' } })).res.status).toBe(400);
-    for (let index = 0; index < 12; index++) expect((await request('auth', { method: 'POST', input: { code, realName: '참가자', nickname: '별명0' } })).res.status).toBe(409);
-    expect(memory.state!.attempts.filter(record => !record.key.endsWith(':burst'))).toEqual([]);
-    expect((await request('auth', { method: 'POST', input: { code, realName: '참가자', nickname: '새별명' } })).res.status).toBe(200);
-    expect(memory.state!.attempts.filter(record => !record.key.endsWith(':burst'))).toEqual([]);
+  it.each([
+    { password: '', passwordConfirm: '' }, { password: 'x', passwordConfirm: 'y' },
+    { password: 1, passwordConfirm: 1 }, { password: 'x' },
+  ])('rejects empty, non-string or mismatched password confirmation without creating an account: %j', async fields => {
+    memory.state = initialState();
+    const result = await request('auth/register', { method: 'POST', input: { realName: '김이름', nickname: '겨울별', ...fields } });
+    expect(result.res.status).toBe(400); expect(result.res.headers.get('set-cookie')).toBeNull(); expect(memory.state.participants).toEqual([]);
   });
 
-  it('rejects login after explicit erasure without recreating failure data', async () => {
+  it('rejects password login after explicit erasure without recreating failure data', async () => {
     eraseEvent(memory.state!);
-    expect((await request('auth', { method: 'POST', input: { code: '0123456789ABCDEF' } })).res.status).toBe(410);
-    expect(memory.state!.attempts.filter(record => !record.key.endsWith(':burst'))).toEqual([]); expect(memory.state!.codes).toEqual([]);
+    expect((await request('auth/login', { method: 'POST', input: { nickname: '별명0', password: 'x' } })).res.status).toBe(410);
+    expect(memory.state!.attempts).toEqual([]); expect(memory.state!.participants).toEqual([]);
   });
 
-  it('protects operator login, creates usable participation codes, and supports logout', async () => {
+  it('protects operator login and retires code creation while preserving both logout routes', async () => {
     expect((await request('admin/login', { method: 'POST', input: { key: 'wrong' } })).res.status).toBe(401);
     const login = await request('admin/login', { method: 'POST', input: { key: 'operator-test-key' } });
     expect(login.res.status).toBe(200); expect(login.res.headers.get('set-cookie')).toContain('kcc_admin=');
-    expect((await request('admin/codes', { method: 'POST', cookie: cookie('admin'), input: { count: 0 } })).res.status).toBe(400);
-    const result = await request('admin/codes', { method: 'POST', cookie: cookie('admin'), input: { count: 2 } });
-    expect(result.data.codes).toHaveLength(2);
-    expect(result.data.codes.every((code: string) => /^(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{5}$/.test(code))).toBe(true);
-    expect(JSON.stringify(memory.state)).not.toContain(result.data.codes[0]);
+    expect((await request('admin/codes', { method: 'POST', cookie: cookie('admin'), input: { count: 2 } })).res.status).toBe(410);
     expect((await request('admin/codes', { method: 'POST', input: { count: 2 } })).res.status).toBe(401);
     for (const path of ['auth', 'admin/login']) expect((await request(path, { method: 'DELETE' })).res.headers.get('set-cookie')).toContain('Max-Age=0');
   });
@@ -255,7 +226,9 @@ describe('write endpoints and safe errors', () => {
     expect((await request('admin/data', { method: 'DELETE', cookie: adminCookie, input: { confirm: '전체 자료 삭제' } })).res.status).toBe(200);
     expect(state.participants).toEqual([]); expect(state.codes).toEqual([]); expect(state.letters).toEqual([]);
     expect((await request('letters?mode=mine', { cookie: own })).res.status).toBe(410);
-    expect((await request('admin', { cookie: adminCookie })).data).toMatchObject({ event: { phase: 'expired' }, letters: [], participants: [], participationCodes: [] });
+    const erasedAdmin = (await request('admin', { cookie: adminCookie })).data;
+    expect(erasedAdmin).toMatchObject({ event: { phase: 'expired' }, letters: [], participants: [] });
+    expect(erasedAdmin).not.toHaveProperty('participationCodes'); expect(erasedAdmin).not.toHaveProperty('codeStats');
     expect((await request('event')).data).toMatchObject({ phase: 'expired', me: null, ornaments: [], draw: null });
   });
 

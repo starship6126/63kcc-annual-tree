@@ -1,0 +1,284 @@
+import { NextRequest } from 'next/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { drawWinners, initialState, reveal, saveLetter, type State } from '../lib/domain';
+import { hashPassword, verifyPassword } from '../lib/passwords';
+import * as passwords from '../lib/passwords';
+import { takeAccountAuthBurst } from '../lib/admission';
+import { digest, readSession, signSession } from '../lib/security';
+import { fixture, OPEN } from './fixtures';
+
+const memory = vi.hoisted(() => ({ state: null as State | null, version: 0, reads: 0, writes: 0,
+  conflictAtWrite: 0, conflictUpdate: null as ((state: State) => void) | null }));
+vi.mock('../lib/store', async importOriginal => {
+  const original = await importOriginal<typeof import('../lib/store')>();
+  const adapter = {
+    async read() { memory.reads++; return { state: structuredClone(memory.state!), etag: String(memory.version) }; },
+    async write(state: State, etag: string | null) {
+      memory.writes++;
+      if (memory.conflictAtWrite === memory.writes) {
+        memory.conflictUpdate?.(memory.state!); memory.version++;
+        throw new Error('Precondition failed');
+      }
+      if (etag !== String(memory.version)) throw new Error('Precondition failed');
+      memory.state = structuredClone(state); memory.version++;
+    },
+  };
+  return { readState: () => original.readState(adapter), transact: (fn: (state: State) => unknown) => original.transact(fn, adapter) };
+});
+import { GET } from '../app/api/[...path]/route';
+
+const HOST = 'https://kcc.example';
+const admin = () => `kcc_admin=${signSession('operator', 'admin')}`;
+const privateAdmin = () => `${admin()}; kcc_private_admin=${signSession('operator', 'private-admin')}`;
+const memberCookie = (subject: string) => `kcc_member=${signSession(subject, 'member')}`;
+async function request(path: string, options: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; cookie?: string; input?: unknown; origin?: string | null; ip?: string } = {}) {
+  const method = options.method ?? 'GET';
+  const headers: Record<string, string> = { 'x-forwarded-for': options.ip ?? '203.0.113.4' };
+  if (options.cookie) headers.cookie = options.cookie;
+  if (method !== 'GET' && options.origin !== null) headers.origin = options.origin ?? HOST;
+  const response = await GET(new NextRequest(`${HOST}/api/${path}`, { method, headers,
+    ...(method === 'GET' ? {} : { body: JSON.stringify(options.input ?? {}) }) }), { params: Promise.resolve({ path: path.split('?')[0].split('/') }) });
+  const bytes = new Uint8Array(await response.arrayBuffer()); const text = Buffer.from(bytes).toString('utf8');
+  return { status: response.status, headers: response.headers, data: response.headers.get('content-type')?.includes('json') ? JSON.parse(text) : null, text, bytes };
+}
+const cookieFrom = (response: Awaited<ReturnType<typeof request>>) => {
+  const value = response.headers.get('set-cookie')?.match(/(?:^|,\s*)kcc_member=([^;]+)/)?.[1];
+  expect(value).toBeTruthy(); return `kcc_member=${value}`;
+};
+async function signup(nickname = '겨울별', password = '암호한글문장', realName = '김참여') {
+  const response = await request('auth/register', { method: 'POST', input: { realName, nickname, password, passwordConfirm: password } });
+  expect(response.status).toBe(200); return { response, cookie: cookieFrom(response), member: memory.state!.participants.find(participant => participant.id === response.data.me.id)! };
+}
+const login = (nickname: string, password: string) => request('auth/login', { method: 'POST', input: { nickname, password } });
+
+beforeEach(() => {
+  vi.stubEnv('SESSION_SECRET', 'account-auth-test-only-secret-more-than-32-characters');
+  vi.stubEnv('ADMIN_KEY', 'account-admin-test-key');
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(OPEN);
+  memory.state = initialState(); memory.version = 0; memory.reads = 0; memory.writes = 0;
+  memory.conflictAtWrite = 0; memory.conflictUpdate = null;
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+describe('explicit nickname and password registration', () => {
+  it('joins without a code, stores a salted hash and opaque session token, and returns only safe member fields', async () => {
+    const { response, cookie, member } = await signup();
+    expect(response.data).toEqual({ me: { id: member.id, realName: '김참여', nickname: '겨울별' } });
+    expect(memory.state!.codes).toEqual([]); expect(member.passwordHash).toBeTruthy(); expect(member.sessionToken).toBeTruthy();
+    expect(member.sessionToken).not.toBe(member.id); expect(await verifyPassword('암호한글문장', member.passwordHash!)).toBe(true);
+    expect(JSON.stringify(memory.state)).not.toContain('암호한글문장');
+    expect(response.headers.get('set-cookie')).toContain('HttpOnly'); expect(response.headers.get('set-cookie')).toContain('SameSite=strict');
+    expect(response.headers.get('set-cookie')).toContain('Max-Age=2592000');
+    expect(readSession(cookie.slice('kcc_member='.length), 'member')).toBe(member.sessionToken);
+    const event = await request('event', { cookie });
+    expect(event.data.me.id).toBe(member.id); expect(event.data.passwordSetupRequired).toBe(false); expect(event.data.stats.eligible).toBe(1);
+    for (const secret of [member.passwordHash!, member.sessionToken!, 'passwordHash', 'sessionToken']) expect(JSON.stringify(event.data)).not.toContain(secret);
+    const staleId = await request('event', { cookie: memberCookie(member.id) }); expect(staleId.data.me).toBeNull();
+  });
+
+  it.each(['1', '한', ' ', '  비 밀  '])('accepts a nonempty literal password %j without trimming or complexity rules', async password => {
+    await signup('짧은암호별', password);
+    expect((await login('짧은암호별', password)).status).toBe(200);
+    if (password.trim() !== password) expect((await login('짧은암호별', password.trim() || '다른값')).status).toBe(401);
+  });
+
+  it('normalizes nickname uniqueness and permits only one account when equivalent registrations race', async () => {
+    const input = { realName: '김등록', nickname: 'ＡＢ  C', password: '1', passwordConfirm: '1' };
+    const responses = await Promise.all([
+      request('auth/register', { method: 'POST', input }),
+      request('auth/register', { method: 'POST', input: { ...input, realName: '이등록', nickname: 'ab c' } }),
+    ]);
+    expect(responses.map(response => response.status).sort()).toEqual([200, 409]);
+    expect(memory.state!.participants).toHaveLength(1);
+  });
+
+  it('rejects missing fields, mismatched confirmation and overlong passwords without creating an account', async () => {
+    for (const input of [{}, { realName: '김가입', nickname: '닉네임', password: '', passwordConfirm: '' },
+      { realName: '김가입', nickname: '닉네임', password: '1', passwordConfirm: '2' },
+      { realName: '김가입', nickname: '닉네임', password: 'a'.repeat(1025), passwordConfirm: 'a'.repeat(1025) },
+      { code: 'OLD2A' }]) {
+      expect((await request('auth/register', { method: 'POST', input })).status).toBe(400);
+    }
+    expect(memory.state!.participants).toEqual([]); expect(memory.state!.codes).toEqual([]);
+  });
+
+  it('checks origin before registration, login or password hashing can mutate state', async () => {
+    for (const path of ['auth/register', 'auth/login', 'auth/password']) for (const origin of [null, 'https://attacker.example']) {
+      expect((await request(path, { method: 'POST', origin, input: { realName: '김가입', nickname: '닉네임', password: '1', passwordConfirm: '1' } })).status).toBe(403);
+    }
+    expect(memory.writes).toBe(0); expect(memory.reads).toBe(0);
+  });
+});
+
+describe('login and session resolution', () => {
+  it('rejects missing, empty, non-string and overlong login passwords before storage or hashing', async () => {
+    const verify = vi.spyOn(passwords, 'verifyPassword');
+    for (const password of [undefined, '', 1, null, 'a'.repeat(1025)]) {
+      const response = await request('auth/login', { method: 'POST', input: { nickname: '겨울별', password } });
+      expect(response.status).toBe(400); expect(response.headers.get('set-cookie')).toBeNull();
+    }
+    expect(memory.reads).toBe(0); expect(memory.writes).toBe(0); expect(verify).not.toHaveBeenCalled();
+  });
+
+  it('logs in by normalized nickname, keeps exact password text and never treats a nickname as a real-name session', async () => {
+    const { member } = await signup('ＡＢ  C', ' 123 ');
+    const success = await login('ab c', ' 123 '); expect(success.status).toBe(200);
+    expect(success.data.me.id).toBe(member.id); expect((await login('ab c', '123')).status).toBe(401);
+    expect((await login('김참여', ' 123 ')).status).toBe(401);
+    expect((await login('없는별명', ' 123 ')).data).toEqual((await login('ab c', '틀린암호')).data);
+    expect((await request('people?q=김', { cookie: `kcc_member=${signSession(member.sessionToken!, 'admin')}` })).status).toBe(401);
+  });
+
+  it('blocks a failed nickname/IP pair before another verification, including a correct password, while other venue users can enter', async () => {
+    await signup('집중시도별', '1'); await signup('다른참여별', '2');
+    for (let index = 0; index < 10; index++) expect((await login('집중시도별', 'wrong')).status).toBe(401);
+    const verify = vi.spyOn(passwords, 'verifyPassword');
+    expect((await login('집중시도별', '1')).status).toBe(429);
+    expect(verify).not.toHaveBeenCalled();
+    expect((await login('다른참여별', '2')).status).toBe(200);
+    vi.setSystemTime(OPEN + 15 * 60 * 1000);
+    expect((await login('집중시도별', '1')).status).toBe(200);
+  });
+
+  it('rejects exhausted venue burst requests before either registration hashing or login verification', async () => {
+    const { member } = await signup();
+    for (let index = 1; index < 300; index++) expect(takeAccountAuthBurst(memory.state!, digest('account-auth:203.0.113.4'))).toBe(true);
+    const hash = vi.spyOn(passwords, 'hashPassword'); const verify = vi.spyOn(passwords, 'verifyPassword');
+    expect((await request('auth/register', { method: 'POST', input: { realName: '이참여', nickname: '다른참여', password: '1', passwordConfirm: '1' } })).status).toBe(429);
+    expect((await login(member.nickname, '암호한글문장')).status).toBe(429);
+    expect(hash).not.toHaveBeenCalled(); expect(verify).not.toHaveBeenCalled();
+    expect(memory.state!.participants).toHaveLength(1);
+  });
+
+  it('uses the current session token for every member route and passes the actual member ID to letter ownership', async () => {
+    const { member, cookie } = await signup();
+    const created = await request('letters', { method: 'POST', cookie, input: { body: '토큰세션이 쓴 편지', ornament: 'heart' } });
+    expect(created.status).toBe(201); const id = created.data.letter.id;
+    expect(memory.state!.letters[0].authorId).toBe(member.id);
+    expect((await request('people?q=김', { cookie })).data.people).toEqual([{ id: member.id, name: '김참여' }]);
+    expect((await request('letters?mode=mine', { cookie })).data.letters[0].id).toBe(id);
+    expect((await request(`letters/${id}`, { cookie })).status).toBe(200);
+    expect((await request(`letters/${id}`, { method: 'PATCH', cookie, input: { body: '토큰세션 수정', ornament: 'bell' } })).status).toBe(200);
+    const combined = await request('admin', { cookie: `${admin()}; ${cookie}` }); expect(combined.data.event.me.id).toBe(member.id);
+    for (const path of ['people?q=김', 'letters?mode=mine', `letters/${id}`]) expect((await request(path, { cookie: memberCookie(member.id) })).status).toBe(401);
+    expect((await request('letters', { method: 'POST', cookie: memberCookie(member.id), input: { body: '옛id시도', ornament: 'star' } })).status).toBe(401);
+    expect((await request(`letters/${id}`, { method: 'PATCH', cookie: memberCookie(member.id), input: { body: '옛id수정', ornament: 'star' } })).status).toBe(401);
+    expect((await request(`letters/${id}`, { method: 'DELETE', cookie: memberCookie(member.id) })).status).toBe(401);
+    expect((await request(`letters/${id}`, { method: 'DELETE', cookie })).status).toBe(200);
+  });
+
+  it('does not issue a login cookie when a concurrent CAS writer replaces the verified password and token', async () => {
+    const { member } = await signup('경합로그인별', 'old'); const replacementHash = await hashPassword('new');
+    memory.conflictAtWrite = memory.writes + 2;
+    memory.conflictUpdate = state => { const current = state.participants.find(participant => participant.id === member.id)!; current.passwordHash = replacementHash; current.sessionToken = 'replacement-session-token'; };
+    const stale = await login('경합로그인별', 'old');
+    expect(stale.status).toBe(401); expect(stale.headers.get('set-cookie')).toBeNull();
+    expect((await login('경합로그인별', 'new')).status).toBe(200);
+  });
+});
+
+describe('one-time password setup for an existing signed member', () => {
+  it('rejects anonymous and wrong-role sessions without creating a password', async () => {
+    memory.state = fixture(1); const member = memory.state.participants[0];
+    for (const cookie of [undefined, `kcc_member=${signSession(member.id, 'admin')}`]) {
+      expect((await request('auth/password', { method: 'POST', cookie, input: { password: '1', passwordConfirm: '1' } })).status).toBe(401);
+    }
+    expect(memory.state.participants[0].passwordHash).toBeUndefined();
+  });
+  it('keeps legacy ID sessions usable until setup, then rotates to a token and rejects every old ID session', async () => {
+    memory.state = fixture(1); const member = memory.state.participants[0]; const oldCookie = memberCookie(member.id);
+    expect((await request('event', { cookie: oldCookie })).data.passwordSetupRequired).toBe(true);
+    expect((await login(member.nickname, 'anything')).status).toBe(401);
+    const setup = await request('auth/password', { method: 'POST', cookie: oldCookie, input: { password: ' ', passwordConfirm: ' ' } });
+    expect(setup.status).toBe(200); const newCookie = cookieFrom(setup);
+    expect((await request('event', { cookie: newCookie })).data.passwordSetupRequired).toBe(false);
+    expect((await request('event', { cookie: oldCookie })).data.me).toBeNull();
+    expect((await request('auth/password', { method: 'POST', cookie: newCookie, input: { password: '2', passwordConfirm: '2' } })).status).toBe(409);
+    expect((await login(member.nickname, ' ')).status).toBe(200);
+  });
+
+  it('allows one concurrent setup to win and never overwrites it with another stale legacy session', async () => {
+    memory.state = fixture(1); const member = memory.state.participants[0]; const cookie = memberCookie(member.id);
+    const attempts = await Promise.all(['first', 'second'].map(password => request('auth/password', { method: 'POST', cookie, input: { password, passwordConfirm: password } })));
+    expect(attempts.filter(response => response.status === 200)).toHaveLength(1);
+    expect(attempts.filter(response => [401, 409].includes(response.status))).toHaveLength(1);
+    const winner = attempts[0].status === 200 ? 'first' : 'second';
+    expect((await login(member.nickname, winner)).status).toBe(200);
+    expect((await login(member.nickname, winner === 'first' ? 'second' : 'first')).status).toBe(401);
+  });
+});
+
+describe('organizer participant data, CSV and password reset', () => {
+  it('publishes only passwordSet in organizer DTOs and exports safe CSV without hashes, tokens or old code inventory', async () => {
+    const { member } = await signup('=악성별명', 'password-secret', '+김참여');
+    const legacy = fixture(1).participants[0]; memory.state!.participants.push(legacy);
+    const result = await request('admin', { cookie: admin() }); expect(result.status).toBe(200);
+    expect(result.data.participants).toEqual([{ id: member.ticketId, realName: '+김참여', nickname: '=악성별명', passwordSet: true }, { id: legacy.ticketId, realName: legacy.realName, nickname: legacy.nickname, passwordSet: false }]);
+    expect(result.data).not.toHaveProperty('codeStats'); expect(result.data).not.toHaveProperty('participationCodes');
+    const exported = await request('admin/participants/export.csv', { cookie: admin() }); expect(exported.status).toBe(200);
+    expect([...exported.bytes.slice(0, 3)]).toEqual([239, 187, 191]);
+    expect(exported.headers.get('content-type')).toContain('text/csv; charset=utf-8'); expect(exported.headers.get('content-disposition')).toContain('kcc-participants.csv');
+    expect(exported.headers.get('cache-control')).toBe('private, no-store, max-age=0');
+    expect(exported.text).toContain('"\'+김참여","\'=악성별명","설정됨"'); expect(exported.text).toContain('"미설정"');
+    for (const secret of [member.passwordHash!, member.sessionToken!, 'password-secret', member.id, 'codeHash', 'sessionToken']) {
+      expect(JSON.stringify(result.data)).not.toContain(secret); expect(exported.text).not.toContain(secret);
+    }
+    expect((await request('admin/participants/export.csv')).status).toBe(401);
+    expect((await request('admin/participants/export.csv', { cookie: memberCookie(member.sessionToken!) })).status).toBe(401);
+  });
+
+  it('requires admin, a current private PIN grant, matching ticket confirmation and same-site origin before resetting anything', async () => {
+    const { member, cookie } = await signup(); const before = structuredClone(memory.state!.participants);
+    const path = `admin/participants/${member.ticketId}/password`; const input = { password: 'new', passwordConfirm: 'new', confirm: member.ticketId };
+    for (const denied of [undefined, cookie, `kcc_private_admin=${signSession('operator', 'private-admin')}`]) expect((await request(path, { method: 'POST', cookie: denied, input })).status).toBe(401);
+    expect((await request(path, { method: 'POST', cookie: admin(), input })).status).toBe(403);
+    const forgedScope = `${admin()}; kcc_private_admin=${signSession('operator', 'member')}`;
+    expect((await request(path, { method: 'POST', cookie: forgedScope, input })).status).toBe(403);
+    expect((await request(path, { method: 'POST', cookie: privateAdmin(), input, origin: 'https://attacker.example' })).status).toBe(403);
+    expect((await request(path, { method: 'POST', cookie: privateAdmin(), input: { ...input, confirm: 'other-ticket' } })).status).toBe(400);
+    expect((await request(path, { method: 'POST', cookie: privateAdmin(), input: { ...input, passwordConfirm: 'wrong' } })).status).toBe(400);
+    expect((await request(`admin/participants/${member.id}/password`, { method: 'POST', cookie: privateAdmin(), input: { ...input, confirm: member.id } })).status).toBe(404);
+    const expiredGrant = privateAdmin(); vi.setSystemTime(OPEN + 15 * 60 * 1000);
+    expect((await request(path, { method: 'POST', cookie: expiredGrant, input })).status).toBe(403);
+    expect(memory.state!.participants).toEqual(before);
+  });
+
+  it('rotates all prior sessions on reset while preserving account IDs, letters, slots and the saved draw', async () => {
+    memory.state = fixture(3); const target = memory.state.participants[0]; const legacyCookie = memberCookie(target.id);
+    const setup = await request('auth/password', { method: 'POST', cookie: legacyCookie, input: { password: 'old', passwordConfirm: 'old' } }); const oldCookie = cookieFrom(setup);
+    const letter = saveLetter(memory.state!, target.id, { body: '기존장식본문', ornament: 'star' });
+    reveal(memory.state!, OPEN); drawWinners(memory.state!, OPEN);
+    const before = structuredClone(memory.state!); const path = `admin/participants/${target.ticketId}/password`;
+    const reset = await request(path, { method: 'POST', cookie: privateAdmin(), input: { confirm: target.ticketId, password: 'new', passwordConfirm: 'new' } });
+    expect(reset.status).toBe(200); expect(reset.data).toEqual({ reset: true }); expect(reset.headers.get('set-cookie')).toBeNull();
+    expect(memory.state!.letters).toEqual(before.letters); expect(memory.state!.draw).toEqual(before.draw); expect(memory.state!.nextTreeSlot).toBe(before.nextTreeSlot);
+    expect(memory.state!.participants[0].id).toBe(target.id); expect(memory.state!.participants[0].ticketId).toBe(target.ticketId);
+    for (const staleCookie of [oldCookie, legacyCookie]) {
+      expect((await request('event', { cookie: staleCookie })).data.me).toBeNull();
+      expect((await request('people?q=실명', { cookie: staleCookie })).status).toBe(401);
+      expect((await request(`letters/${letter.id}`, { cookie: staleCookie })).status).toBe(401);
+    }
+    expect((await login(target.nickname, 'old')).status).toBe(401);
+    const fresh = await login(target.nickname, 'new'); expect(fresh.status).toBe(200);
+    expect((await request('event', { cookie: cookieFrom(fresh) })).data.me.id).toBe(target.id);
+  });
+
+  it('rejects a stale reset after a concurrent CAS writer changes that account password and session token', async () => {
+    const { member } = await signup(); const replacementHash = await hashPassword('other-reset');
+    memory.conflictAtWrite = memory.writes + 1;
+    memory.conflictUpdate = state => { const current = state.participants[0]; current.passwordHash = replacementHash; current.sessionToken = 'other-reset-token'; };
+    const reset = await request(`admin/participants/${member.ticketId}/password`, { method: 'POST', cookie: privateAdmin(), input: { confirm: member.ticketId, password: 'stale-reset', passwordConfirm: 'stale-reset' } });
+    expect(reset.status).toBe(409); expect(memory.state!.participants[0].passwordHash).toBe(replacementHash);
+    expect((await login('겨울별', 'other-reset')).status).toBe(200); expect((await login('겨울별', 'stale-reset')).status).toBe(401);
+  });
+
+  it('rechecks PIN grant expiry after asynchronous hashing before committing a reset', async () => {
+    const { member } = await signup(); const previous = structuredClone(memory.state!.participants);
+    const actualHash = passwords.hashPassword;
+    vi.spyOn(passwords, 'hashPassword').mockImplementationOnce(async password => {
+      const hash = await actualHash(password); vi.setSystemTime(OPEN + 15 * 60 * 1000); return hash;
+    });
+    const reset = await request(`admin/participants/${member.ticketId}/password`, { method: 'POST', cookie: privateAdmin(), input: { confirm: member.ticketId, password: 'new', passwordConfirm: 'new' } });
+    expect(reset.status).toBe(403); expect(memory.state!.participants).toEqual(previous);
+  });
+});

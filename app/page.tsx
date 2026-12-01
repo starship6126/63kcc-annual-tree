@@ -44,7 +44,7 @@ export default function Home() {
   const expireView = useCallback(() => {
     setPanel(null); setLocalDemo(null); setSelected(null); setEditing(null); selectedRef.current = null; setTreeIndex(0);
     if (viewRef.current) {
-      const expired: EventView = { ...viewRef.current, phase: 'expired', writingOpen: false, readingOpen: false, me: null, inboxCount: 0, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } };
+      const expired: EventView = { ...viewRef.current, phase: 'expired', writingOpen: false, readingOpen: false, me: null, passwordSetupRequired: false, inboxCount: 0, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } };
       viewRef.current = expired; setEvent(expired);
     }
   }, []);
@@ -133,7 +133,8 @@ export default function Home() {
   const selectedNickname = selected?.recipientId === null ? event?.ornaments.find(ornament => ornament.id === selected.id)?.nickname : undefined;
   const writingOpen = event?.writingOpen ?? false;
   const readingOpen = event?.readingOpen ?? false;
-  const drawActive = Boolean(isParticipant && (localDemo || (panel === 'draw' && event?.draw)));
+  const passwordSetupRequired = Boolean(isParticipant && event?.passwordSetupRequired && phase !== 'expired');
+  const drawActive = Boolean(isParticipant && !passwordSetupRequired && (localDemo || (panel === 'draw' && event?.draw)));
   const previousDrawActive = useRef(false);
   useEffect(() => {
     const returning = previousDrawActive.current && !drawActive;
@@ -151,15 +152,34 @@ export default function Home() {
     const generation = ++authGeneration.current;
     try {
       await api('/api/auth', { method: 'DELETE' });
-      if (generation !== authGeneration.current) return;
+      if (generation !== authGeneration.current) return false;
       authGeneration.current += 1;
       setPanel(null); setLocalDemo(null); setSelected(null); selectedRef.current = null; setEditing(null); setNotice('');
       if (viewRef.current) {
-        const next = { ...viewRef.current, me: null, inboxCount: 0 };
+        const next = { ...viewRef.current, me: null, passwordSetupRequired: false, inboxCount: 0 };
         viewRef.current = next; setEvent(next);
       }
       void refresh();
-    } catch (err) { setNotice(err instanceof Error ? err.message : '나가기를 완료하지 못했어요. 다시 시도해주세요.'); }
+      return true;
+    } catch (err) { setNotice(err instanceof Error ? err.message : '나가기를 완료하지 못했어요. 다시 시도해주세요.'); return false; }
+  }
+  async function finishAuthentication(me: Participant, mode: 'signup' | 'login') {
+    if (viewRef.current?.phase === 'expired') return;
+    authGeneration.current += 1;
+    if (viewRef.current) {
+      const next = { ...viewRef.current, me, passwordSetupRequired: false, inboxCount: 0 };
+      viewRef.current = next; setEvent(next);
+    }
+    setPanel(null); setNotice(mode === 'signup' ? '가입이 완료됐어요.' : '로그인했어요.');
+    await refresh();
+  }
+  async function finishPasswordSetup(id: string) {
+    const current = viewRef.current;
+    if (!current?.me || current.me.id !== id || current.phase === 'expired') return;
+    authGeneration.current += 1;
+    const next = { ...current, passwordSetupRequired: false };
+    viewRef.current = next; setEvent(next); setNotice('비밀번호를 설정했어요.');
+    await refresh();
   }
   function startLocalDemo() {
     const me = event?.me;
@@ -178,8 +198,8 @@ export default function Home() {
     setLocalDemo({ entrants: [...byId.values()], winners: [], drawnAt: `local-experience-${seed}`, seed, engineVersion: 1, status: 'running' });
   }
   const brand = <span>KCC <span className="brand-year">63대 본부</span></span>;
-  if (isParticipant && localDemo) return <DrawScreen draw={localDemo} demo backLabel="가상 체험을 마치고 트리로 돌아가기" onBack={() => setLocalDemo(null)} />;
-  if (isParticipant && panel === 'draw' && event?.draw) return <DrawScreen draw={event.draw} onBack={() => setPanel(null)} />;
+  if (isParticipant && !passwordSetupRequired && localDemo) return <DrawScreen draw={localDemo} demo backLabel="가상 체험을 마치고 트리로 돌아가기" onBack={() => setLocalDemo(null)} />;
+  if (isParticipant && !passwordSetupRequired && panel === 'draw' && event?.draw) return <DrawScreen draw={event.draw} onBack={() => setPanel(null)} />;
   return <main className={`home-page photo-home ${isParticipant ? 'home-participant' : 'home-entry'}`}>
     {isParticipant ? <a href="#main-content" className="skip-link">본문으로 건너뛰기</a> : null}
     <header className="site-header">
@@ -218,31 +238,104 @@ export default function Home() {
 
     {isParticipant ? <HomeSceneMenu onLocalDraw={startLocalDemo} onActualDraw={event?.draw ? () => setPanel('draw') : undefined} onNotice={setNotice} snow={snow} onSnowChange={setSnow} onInfo={() => setPanel('info')} treePage={{ index: treePage.index, totalPages: treePage.totalPages, onChange: setTreeIndex }} /> : null}
     {notice ? <div className="toast" role="status">{notice}</div> : null}
-    {panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={async me => { authGeneration.current += 1; if (viewRef.current && viewRef.current.phase !== 'expired') { const next = { ...viewRef.current, me, inboxCount: 0 }; viewRef.current = next; setEvent(next); } setPanel(null); setNotice('참여가 완료됐어요.'); await refresh(); }} /> : null}
-    {isParticipant && panel === 'compose' ? <ComposeModal editing={editing} canWrite={writingOpen} onClose={() => setPanel(null)} onSuccess={async secret => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : secret ? '비밀편지를 보냈어요.' : '편지를 저장했어요.'); }} /> : null}
-    {isParticipant && (panel === 'mine' || panel === 'inbox') ? <LettersModal mode={panel} phase={phase} writingOpen={writingOpen} readingOpen={readingOpen} expiresAt={event?.expiresAt ?? null} onClose={() => { privateValidationEpoch.current += 1; setPanel(null); }} onRead={letter => { void read(letter.id, panel === 'mine'); }} onEdit={letter => { setEditing(letter); setPanel('compose'); }} onDeleted={() => { void refresh(); }} /> : null}
-    {isParticipant && panel === 'letter' && selected ? <Modal title={selected.recipientId ? '비밀편지' : '전체편지'} onClose={() => { privateValidationEpoch.current += 1; selectedRef.current = null; setSelected(null); setPanel(null); }}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '지정한 수신자에게 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p><span className="letter-signature">{selected.recipientId && selected.senderVisibility === 'named' && selected.senderName ? `마음을 담아, ${selected.senderName}` : selectedNickname ? `마음을 담아, ${selectedNickname}` : '마음을 담아, 익명의 누군가가'}</span></div></Modal> : null}
-    {isParticipant && panel === 'info' ? <InfoModal onClose={() => {
+    {passwordSetupRequired && event?.me ? <PasswordSetupModal key={event.me.id} onSuccess={() => finishPasswordSetup(event.me!.id)} onLogout={logout} /> : null}
+    {!passwordSetupRequired && panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={finishAuthentication} /> : null}
+    {isParticipant && !passwordSetupRequired && panel === 'compose' ? <ComposeModal editing={editing} canWrite={writingOpen} onClose={() => setPanel(null)} onSuccess={async secret => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : secret ? '비밀편지를 보냈어요.' : '편지를 저장했어요.'); }} /> : null}
+    {isParticipant && !passwordSetupRequired && (panel === 'mine' || panel === 'inbox') ? <LettersModal mode={panel} phase={phase} writingOpen={writingOpen} readingOpen={readingOpen} expiresAt={event?.expiresAt ?? null} onClose={() => { privateValidationEpoch.current += 1; setPanel(null); }} onRead={letter => { void read(letter.id, panel === 'mine'); }} onEdit={letter => { setEditing(letter); setPanel('compose'); }} onDeleted={() => { void refresh(); }} /> : null}
+    {isParticipant && !passwordSetupRequired && panel === 'letter' && selected ? <Modal title={selected.recipientId ? '비밀편지' : '전체편지'} onClose={() => { privateValidationEpoch.current += 1; selectedRef.current = null; setSelected(null); setPanel(null); }}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '지정한 수신자에게 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p><span className="letter-signature">{selected.recipientId && selected.senderVisibility === 'named' && selected.senderName ? `마음을 담아, ${selected.senderName}` : selectedNickname ? `마음을 담아, ${selectedNickname}` : '마음을 담아, 익명의 누군가가'}</span></div></Modal> : null}
+    {isParticipant && !passwordSetupRequired && panel === 'info' ? <InfoModal onClose={() => {
       setPanel(null);
       requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-home-menu-toggle]')?.focus({ preventScroll: true }));
     }} /> : null}
   </main>;
 }
 
-function JoinModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (me: Participant) => void | Promise<void> }) {
-  const [register, setRegister] = useState(false);
-  const [code, setCode] = useState('');
+function JoinModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (me: Participant, mode: 'signup' | 'login') => void | Promise<void> }) {
+  const [mode, setMode] = useState<'signup' | 'login'>('signup');
   const [realName, setRealName] = useState('');
   const [nickname, setNickname] = useState('');
+  const [password, setPassword] = useState('');
+  const [passwordConfirm, setPasswordConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  async function submit(event: FormEvent) {
-    event.preventDefault(); setBusy(true); setError('');
-    try { const data = await api<{ me: Participant; needsRegistration?: boolean }>('/api/auth', { method: 'POST', body: JSON.stringify({ code: code.trim(), ...(register ? { realName: realName.trim(), nickname: nickname.trim() } : {}) }) }); if (data.needsRegistration) setRegister(true); else await onSuccess(data.me); }
-    catch (err) { setError(err instanceof Error ? err.message : '참여코드를 확인해주세요.'); }
-    finally { setBusy(false); }
+  const mounted = useRef(false);
+  const request = useRef(0);
+  const pending = useRef(false);
+  const firstField = useRef<HTMLInputElement>(null);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; request.current += 1; }; }, []);
+  useEffect(() => { firstField.current?.focus(); }, [mode]);
+  function close() { if (pending.current) return; request.current += 1; onClose(); }
+  function switchMode() {
+    if (pending.current) return;
+    request.current += 1; setMode(value => value === 'signup' ? 'login' : 'signup');
+    setPassword(''); setPasswordConfirm(''); setError('');
   }
-  return <Modal title={register ? '참여 이름 등록' : '트리에 참여하기'} onClose={onClose}>{register ? <p className="modal-intro">전체편지 장식에는 닉네임이, 럭키드로우에는 실명이 표시돼요. 비밀편지는 익명과 이름 공개 중 선택할 수 있어요.</p> : null}<form onSubmit={submit} className="form-stack"><label className="field"><span>개인 참여코드</span><input autoFocus autoComplete="off" value={code} onChange={e => { setCode(e.target.value); setRegister(false); }} required maxLength={100} placeholder="참여코드 입력" spellCheck={false} /></label>{register ? <><label className="field"><span>실명</span><input autoFocus value={realName} onChange={e => setRealName(e.target.value)} autoComplete="name" required minLength={2} maxLength={30} placeholder="비밀편지를 받을 이름" /></label><label className="field"><span>익명 닉네임</span><input value={nickname} onChange={e => setNickname(e.target.value)} autoComplete="off" required minLength={2} maxLength={20} placeholder="트리에 표시될 닉네임" /></label><p className="small-text muted">다른 사람과 같은 닉네임은 사용할 수 없어요.</p></> : null}{error ? <p className="error-text" role="alert">{error}</p> : null}<button className="btn btn-primary full-width" disabled={busy}>{busy ? '확인하고 있어요…' : register ? '함께하기' : '참여코드 확인'}<ArrowRight size={16} /></button></form></Modal>;
+  async function submit(event: FormEvent) {
+    event.preventDefault(); if (pending.current) return;
+    if (mode === 'signup' && password !== passwordConfirm) { setError('비밀번호가 서로 달라요. 다시 확인해주세요.'); return; }
+    pending.current = true; setBusy(true); setError('');
+    const attempt = ++request.current;
+    const current = () => mounted.current && attempt === request.current;
+    try {
+      const data = await api<{ me: Participant }>(mode === 'signup' ? '/api/auth/register' : '/api/auth/login', { method: 'POST', body: JSON.stringify({ nickname: nickname.trim(), password, ...(mode === 'signup' ? { realName: realName.trim(), passwordConfirm } : {}) }) });
+      if (current()) await onSuccess(data.me, mode);
+    } catch (err) { if (current()) setError(err instanceof Error ? err.message : '가입 정보를 확인해주세요.'); }
+    finally { pending.current = false; if (current()) setBusy(false); }
+  }
+  return <Modal title={mode === 'signup' ? '가입하기' : '로그인'} onClose={close} dismissible={!busy} className="home-auth-modal">
+    {mode === 'signup' ? <p className="modal-intro">전체편지 장식에는 닉네임이, 럭키드로우에는 실명이 표시돼요.</p> : null}
+    <form onSubmit={submit} className="form-stack home-auth-form">
+      {mode === 'signup' ? <label className="field"><span>실명</span><input ref={firstField} name="realName" value={realName} onChange={e => setRealName(e.target.value)} autoComplete="name" required maxLength={30} placeholder="비밀편지를 받을 이름" /></label> : null}
+      <label className="field"><span>닉네임</span><input ref={mode === 'login' ? firstField : undefined} name="nickname" value={nickname} onChange={e => setNickname(e.target.value)} autoComplete="username" required maxLength={20} placeholder="트리에 표시될 닉네임" spellCheck={false} autoCapitalize="none" /></label>
+      <label className="field"><span>비밀번호</span><input key={mode} name="password" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required /></label>
+      {mode === 'signup' ? <label className="field"><span>비밀번호 확인</span><input name="passwordConfirm" type="password" value={passwordConfirm} onChange={e => setPasswordConfirm(e.target.value)} autoComplete="new-password" required /></label> : null}
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
+      <button className="btn btn-primary full-width" disabled={busy}>{busy ? '확인하고 있어요…' : mode === 'signup' ? '가입하기' : '로그인'}<ArrowRight size={16} /></button>
+    </form>
+    {mode === 'login' ? <p className="home-auth-help">비밀번호를 아직 설정하지 않은 기존 계정은 운영진에게 문의해주세요.</p> : <p className="home-auth-help">다른 사람과 같은 닉네임은 사용할 수 없어요.</p>}
+    <button type="button" className="home-auth-switch" onClick={switchMode} disabled={busy}>{mode === 'signup' ? '이미 가입했다면 로그인' : '처음이라면 가입하기'}</button>
+  </Modal>;
+}
+
+function PasswordSetupModal({ onSuccess, onLogout }: { onSuccess: () => void | Promise<void>; onLogout: () => Promise<boolean> }) {
+  const [password, setPassword] = useState('');
+  const [passwordConfirm, setPasswordConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const mounted = useRef(false);
+  const request = useRef(0);
+  const pending = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; request.current += 1; }; }, []);
+  async function submit(event: FormEvent) {
+    event.preventDefault(); if (pending.current) return;
+    if (password !== passwordConfirm) { setError('비밀번호가 서로 달라요. 다시 확인해주세요.'); return; }
+    pending.current = true; setBusy(true); setError('');
+    const attempt = ++request.current;
+    const current = () => mounted.current && attempt === request.current;
+    try {
+      await api('/api/auth/password', { method: 'POST', body: JSON.stringify({ password, passwordConfirm }) });
+      if (current()) await onSuccess();
+    } catch (err) { if (current()) setError(err instanceof Error ? err.message : '비밀번호를 설정하지 못했어요. 다시 시도해주세요.'); }
+    finally { pending.current = false; if (current()) setBusy(false); }
+  }
+  async function leave() {
+    if (pending.current) return;
+    pending.current = true; setBusy(true); setError('');
+    const attempt = ++request.current;
+    const success = await onLogout();
+    pending.current = false;
+    if (mounted.current && attempt === request.current) { setBusy(false); if (!success) setError('나가기를 완료하지 못했어요. 다시 시도해주세요.'); }
+  }
+  return <Modal title="비밀번호 설정" onClose={() => {}} dismissible={false} className="home-auth-modal password-setup-modal">
+    <p className="modal-intro">기존 계정에 사용할 비밀번호를 설정해주세요. 작성한 편지와 닉네임은 그대로 유지돼요.</p>
+    <form onSubmit={submit} className="form-stack home-auth-form">
+      <label className="field"><span>비밀번호</span><input name="password" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="new-password" required autoFocus /></label>
+      <label className="field"><span>비밀번호 확인</span><input name="passwordConfirm" type="password" value={passwordConfirm} onChange={e => setPasswordConfirm(e.target.value)} autoComplete="new-password" required /></label>
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
+      <button className="btn btn-primary full-width" disabled={busy}>{busy ? '확인하고 있어요…' : '비밀번호 설정'}<ArrowRight size={16} /></button>
+    </form>
+    <button type="button" className="home-auth-switch" disabled={busy} onClick={() => { void leave(); }}>나가기</button>
+  </Modal>;
 }
 
 function ComposeModal({ editing, canWrite, onClose, onSuccess }: { editing: Letter | null; canWrite: boolean; onClose: () => void; onSuccess: (secret: boolean) => void | Promise<void> }) {
@@ -331,7 +424,7 @@ function LettersModal({ mode, phase, writingOpen, readingOpen, expiresAt, onClos
 
 function InfoModal({ onClose }: { onClose: () => void }) {
   return <Modal title="편지를 남기는 법" onClose={onClose}><div className="info-list">
-    <div><PenLine size={19} /><p><strong>편지를 작성해서 장식을 달아요</strong><span>개인 참여코드를 입력하고 실명과 닉네임을 등록한 뒤 편지를 작성해주세요. 작성이 열려 있는 동안 수정하거나 삭제할 수 있어요.</span></p></div>
+    <div><PenLine size={19} /><p><strong>편지를 작성해서 장식을 달아요</strong><span>실명과 닉네임, 비밀번호로 가입한 뒤 편지를 작성해주세요. 작성이 열려 있는 동안 수정하거나 삭제할 수 있어요.</span></p></div>
     <div><Mail size={19} /><p><strong>전체편지와 비밀편지</strong><span>전체편지 장식에는 닉네임이 표시돼요. 비밀편지는 실명으로 수신자를 찾고, 익명으로 보낼지 내 실명을 표시할지 선택해요.</span></p></div>
     <div><Gift size={19} /><p><strong>한 사람, 하나의 행운</strong><span>한 명이 여러 장식을 달아놨어도 오직 1개의 공으로만 참여됩니다.</span></p></div>
     <div><ShieldCheck size={19} /><p><strong>자료 보관</strong><span>편지는 공개 후 3일간 보관하며 이후 운영진이 삭제해요.</span></p></div>

@@ -147,25 +147,26 @@ describe('short-lived private management scope', () => {
   });
 });
 
-describe('operator participation-code CSV endpoint', () => {
+describe('operator participant CSV endpoint', () => {
   it('authenticates export before loading state and never treats a private scope as an operator session', async () => {
-    for (const cookie of [undefined, attendee(), scope()]) expect((await request('admin/codes/export.csv', { cookie })).status).toBe(401);
+    for (const cookie of [undefined, attendee(), scope()]) expect((await request('admin/participants/export.csv', { cookie })).status).toBe(401);
     expect(memory.reads).toBe(0); expect(memory.writes).toBe(0);
   });
 
-  it('exports code inventory with BOM, registered code date, CSV escaping and spreadsheet formula protection', async () => {
+  it('exports only participant data with BOM, CSV escaping and spreadsheet formula protection', async () => {
     const state = memory.state!; const member = state.participants[0];
     member.realName = '=HYPERLINK("danger")'; member.nickname = '별명,줄\n바꿈';
     state.codes = [{ hash: digest('AB2CD'), encryptedCode: encryptCode('AB2CD'), claimedBy: member.id, createdAt: '2026-12-01T10:00:00.000Z' }, { hash: digest('CD3EF'), encryptedCode: encryptCode('CD3EF'), claimedBy: null }];
-    const result = await request('admin/codes/export.csv', { cookie: operator() }); expect(result.status).toBe(200);
+    member.passwordHash = 'secret-password-hash'; member.sessionToken = 'secret-session-token';
+    const result = await request('admin/participants/export.csv', { cookie: operator() }); expect(result.status).toBe(200);
     expect([...result.bytes.slice(0, 3)]).toEqual([239, 187, 191]);
     expect(result.response.headers.get('content-type')).toBe('text/csv; charset=utf-8');
-    expect(result.response.headers.get('content-disposition')).toContain('attachment; filename="kcc-participation-codes.csv"');
+    expect(result.response.headers.get('content-disposition')).toContain('attachment; filename="kcc-participants.csv"');
     expect(result.response.headers.get('cache-control')).toBe('private, no-store, max-age=0'); expect(result.response.headers.get('vary')).toBe('Cookie');
-    expect(result.text).toContain('"순번","참여코드","상태","실명","닉네임","코드 등록일"\r\n');
-    expect(result.text).toContain('"1","AB2CD","사용 완료","\'=HYPERLINK(""danger"")","별명,줄\n바꿈","2026-12-01T10:00:00.000Z"\r\n');
-    expect(result.text).toContain('"2","CD3EF","미사용","","",""\r\n');
-    for (const value of [member.id, member.codeHash, state.codes[0].encryptedCode!, 'claimedBy', 'encryptedCode']) expect(result.text).not.toContain(value);
+    expect(result.text).toContain('"순번","실명","닉네임","비밀번호 설정 여부"\r\n');
+    expect(result.text).toContain('"1","\'=HYPERLINK(""danger"")","별명,줄\n바꿈","설정됨"\r\n');
+    expect(result.text).toContain('"2","실명1","별명1","미설정"\r\n');
+    for (const value of [member.id, member.codeHash!, member.passwordHash, member.sessionToken, state.codes[0].encryptedCode!, 'AB2CD', 'CD3EF', '2026-12-01T10:00:00.000Z', 'claimedBy', 'encryptedCode']) expect(result.text).not.toContain(value);
     expect(memory.writes).toBe(0);
   });
 });

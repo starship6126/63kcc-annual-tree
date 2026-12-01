@@ -16,7 +16,7 @@ import StageMusic from '../../components/StageMusic';
 import { SceneSnow, useSceneSnow } from '../../components/SceneSnow';
 import './stage.css';
 
-const expiredEvent = (value: EventView): EventView => ({ ...value, phase: 'expired', writingOpen: false, readingOpen: false, inboxCount: 0, me: null, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } });
+const expiredEvent = (value: EventView): EventView => ({ ...value, phase: 'expired', writingOpen: false, readingOpen: false, passwordSetupRequired: false, inboxCount: 0, me: null, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } });
 
 type StageOrnamentStyle = CSSProperties & { '--stage-ornament-scale': number; '--stage-label-space': string };
 function stageOrnamentPosition(index: number, total: number, id: string): StageOrnamentStyle {

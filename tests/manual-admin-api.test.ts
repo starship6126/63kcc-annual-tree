@@ -117,22 +117,22 @@ describe('manual organizer controls through actual route transactions', () => {
     expect(cleanup.body).toEqual({ ok: true, automaticCleanup: false }); expect(memory.state!.letters).toHaveLength(1);
   });
 
-  it('recovers issued codes and used identity after refresh, and deletes only unused codes through DELETE', async () => {
+  it('recovers registered accounts after refresh while retired code endpoints cannot alter admission', async () => {
     memory.state = initialState();
-    const issued = await request('admin/codes', { method: 'POST', cookie: operator(), input: { count: 3 } });
-    expect(issued.status).toBe(200); expect(issued.body.codes.every((code: string) => code.length === 5)).toBe(true);
-    const [usedCode, unusedCode] = issued.body.codes;
-    const joined = await request('auth', { method: 'POST', input: { code: usedCode, realName: '김참여', nickname: '따뜻한별' } });
+    const joined = await request('auth/register', { method: 'POST', input: { realName: '김참여', nickname: '따뜻한별', password: '1', passwordConfirm: '1' } });
     expect(joined.status).toBe(200);
     const first = await request('admin', { cookie: operator() }); const refreshed = await request('admin', { cookie: operator() });
-    expect(refreshed.body.participationCodes).toEqual(first.body.participationCodes);
-    expect(first.body.participationCodes.find((code: { code: string }) => code.code === usedCode)).toMatchObject({ used: true, realName: '김참여', nickname: '따뜻한별' });
+    expect(refreshed.body.participants).toEqual(first.body.participants);
+    expect(first.body.participants).toEqual([{ id: memory.state!.participants[0].ticketId, realName: '김참여', nickname: '따뜻한별', passwordSet: true }]);
+    for (const key of ['codeStats', 'participationCodes', 'passwordHash', 'sessionToken']) expect(first.body).not.toHaveProperty(key);
+    const before = structuredClone(memory.state);
+    expect((await request('admin/codes', { method: 'POST', cookie: operator(), input: { count: 3 } })).status).toBe(410);
     expect((await request('admin/codes', { method: 'DELETE' })).status).toBe(401);
-    const deleted = await request('admin/codes', { method: 'DELETE', cookie: operator() });
-    expect(deleted.body).toEqual({ deleted: 2, protected: 1 });
-    expect((await request('admin', { cookie: operator() })).body.codeStats).toEqual({ total: 1, claimed: 1, available: 0 });
-    expect((await request('auth', { method: 'POST', input: { code: usedCode } })).body.me.id).toBe(joined.body.me.id);
-    expect((await request('auth', { method: 'POST', input: { code: unusedCode } })).status).toBe(401);
+    expect((await request('admin/codes', { method: 'DELETE', cookie: operator() })).status).toBe(410);
+    expect((await request('auth', { method: 'POST', input: { code: 'ABC12' } })).status).toBe(410);
+    expect(memory.state).toEqual(before);
+    const loggedIn = await request('auth/login', { method: 'POST', input: { nickname: '따뜻한별', password: '1' } });
+    expect(loggedIn.status).toBe(200); expect(loggedIn.body.me.id).toBe(joined.body.me.id);
   });
 
   it('requires operator authentication, origin and exact confirmation before erasing all event data', async () => {
@@ -145,7 +145,7 @@ describe('manual organizer controls through actual route transactions', () => {
     expect((await request('admin/data', { method: 'DELETE', cookie: operator(), input: { confirm: '전체 자료 삭제' } })).status).toBe(200);
     expect(memory.state).toMatchObject({ expired: true, writingOpen: false, readingOpen: false, participants: [], codes: [], letters: [], draw: null, attempts: [] });
     const admin = await request('admin', { cookie: operator() });
-    expect(admin.body).toMatchObject({ event: { phase: 'expired', expiresAt: null }, codeStats: { total: 0, claimed: 0, available: 0 }, participationCodes: [], participants: [], letters: [] });
+    expect(admin.body).toMatchObject({ event: { phase: 'expired', expiresAt: null, passwordSetupRequired: false }, participants: [], letters: [] });
     expect((await request('letters?mode=mine', { cookie: participantCookie })).status).toBe(410);
   });
 
@@ -178,11 +178,12 @@ describe('manual organizer controls through actual route transactions', () => {
   });
 
   it('keeps public event metadata free of credentials, real names and private body/mapping fields', async () => {
-    const issued = await request('admin/codes', { method: 'POST', cookie: operator(), input: { count: 2 } });
+    memory.state!.codes.push({ hash: 'private-code-hash', encryptedCode: 'private-encrypted-code', claimedBy: null });
+    Object.assign(memory.state!.participants[2], { passwordHash: 'private-password-hash', sessionToken: 'private-session-token' });
     await letter('공개금지개인본문', { recipientId: memory.state!.participants[1].id });
     const event = await request('event'); const serialized = JSON.stringify(event.body);
     expect(event.body.me).toBeNull();
-    for (const key of ['participationCodes', 'codeStats', 'codes', 'claimedBy', 'encryptedCode', 'codeHash', 'authorId', 'recipientId', 'operatorReadable']) expect(event.body).not.toHaveProperty(key);
-    for (const text of [...issued.body.codes, '실명0', '실명1', '별명0', '공개금지개인본문', 'claimedBy', 'codeHash', 'authorId', 'recipientId', 'operatorReadable']) expect(serialized).not.toContain(text);
+    for (const key of ['participationCodes', 'codeStats', 'codes', 'claimedBy', 'encryptedCode', 'codeHash', 'authorId', 'recipientId', 'operatorReadable', 'passwordHash', 'sessionToken']) expect(event.body).not.toHaveProperty(key);
+    for (const text of ['private-code-hash', 'private-encrypted-code', 'private-password-hash', 'private-session-token', '실명0', '실명1', '별명0', '공개금지개인본문', 'claimedBy', 'codeHash', 'authorId', 'recipientId', 'operatorReadable']) expect(serialized).not.toContain(text);
   });
 });

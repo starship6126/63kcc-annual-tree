@@ -20,7 +20,7 @@ export interface Draw {
   completedAt?: string; finishes?: DrawFinish[];
 }
 export interface EventView {
-  writingOpen: boolean; readingOpen: boolean; inboxCount: number;
+  writingOpen: boolean; readingOpen: boolean; inboxCount: number; passwordSetupRequired: boolean;
   phase: Phase; opensAt: string; closesAt: string; revealedAt: string | null; expiresAt: string | null;
   stats: { letters: number; participants: number; eligible: number };
   ornaments: { id: string; ornament: Ornament; nickname?: string; slot: number }[];

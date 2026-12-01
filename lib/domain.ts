@@ -6,7 +6,10 @@ export const OPENS_AT = '2026-12-19T19:00:00+09:00';
 export const CLOSES_AT = '2026-12-19T22:00:00+09:00';
 export const RETENTION_MS = 72 * 60 * 60 * 1000;
 export const ORNAMENTS: Ornament[] = ['bauble', 'star', 'heart', 'gift', 'bell', 'snow'];
-export interface Member extends Participant { codeHash: string; nicknameKey: string; ticketId: string }
+export interface Member extends Participant {
+  codeHash?: string; nicknameKey: string; ticketId: string;
+  passwordHash?: string; sessionToken?: string;
+}
 export interface StoredLetter extends Letter {
   authorId: string;
   /** Permanent public-tree position. Private letters keep a previously assigned slot. */
@@ -98,6 +101,7 @@ export function normalText(value: unknown, name: string, min: number, max: numbe
     throw new AppError(400, `${name}은 ${min}~${max}자로 입력해주세요.`);
   return text;
 }
+/** Legacy migration and fixture helper. Active account APIs never admit codes. */
 export function register(state: State, codeHash: string, input: { realName?: unknown; nickname?: unknown }, now = Date.now()) {
   assertAlive(state, now);
   const code = state.codes.find(c => c.hash === codeHash);
@@ -115,8 +119,23 @@ export function register(state: State, codeHash: string, input: { realName?: unk
 }
 export function memberFor(state: State, id: string | null): Member {
   const p = state.participants.find(p => p.id === id);
-  if (!p) throw new AppError(401, '참여코드로 먼저 입장해주세요.');
+  if (!p) throw new AppError(401, '닉네임과 비밀번호로 먼저 로그인해주세요.');
   return p;
+}
+export function memberSessionSubject(member: Member): string {
+  if (member.sessionToken) return member.sessionToken;
+  if (member.passwordHash) throw new AppError(401, '닉네임과 비밀번호로 다시 로그인해주세요.');
+  return member.id;
+}
+export function resolveMemberSession(state: State, subject: string | null): Member | null {
+  if (state.expired || !subject) return null;
+  return state.participants.find(member => member.sessionToken !== undefined ? member.sessionToken === subject : !member.passwordHash && member.id === subject) ?? null;
+}
+export function memberForSession(state: State, subject: string | null): Member {
+  assertAlive(state);
+  const member = resolveMemberSession(state, subject);
+  if (!member) throw new AppError(401, '닉네임과 비밀번호로 먼저 로그인해주세요.');
+  return member;
 }
 export function removeParticipant(state: State, ticketId: string) {
   assertAlive(state);
@@ -128,7 +147,8 @@ export function removeParticipant(state: State, ticketId: string) {
   const lettersBefore = state.letters.length;
   const codesBefore = state.codes.length;
   state.letters = state.letters.filter(letter => letter.authorId !== participant.id && letter.recipientId !== participant.id);
-  state.codes = state.codes.filter(code => code.claimedBy !== participant.id && code.hash !== participant.codeHash);
+  const legacyHash = typeof participant.codeHash === 'string' && participant.codeHash ? participant.codeHash : undefined;
+  state.codes = state.codes.filter(code => code.claimedBy !== participant.id && (legacyHash === undefined || code.hash !== legacyHash));
   state.participants = state.participants.filter(member => member.id !== participant.id);
   return { deleted: true, removedLetters: lettersBefore - state.letters.length, removedCodes: codesBefore - state.codes.length };
 }
@@ -281,7 +301,7 @@ export function eventView(state: State, memberId: string | null, isAdmin: boolea
   const nicknames = new Map(state.participants.map(p => [p.id, p.nickname]));
   const slots = alive ? treeSlots(state).slots : new Map<StoredLetter, number>();
   return { phase: currentPhase, writingOpen: isWritingOpen(state), readingOpen: isReadingOpen(state), opensAt: OPENS_AT, closesAt: CLOSES_AT, revealedAt: state.revealedAt,
-    expiresAt: null, inboxCount,
+    expiresAt: null, inboxCount, passwordSetupRequired: Boolean(currentMember && !currentMember.passwordHash),
     stats: { letters: letters.length, participants: alive ? state.participants.length : 0, eligible: alive ? state.participants.length : 0 },
     ornaments: letters.map(l => {
       // Public ornaments show registered nicknames. Private letters never enter
