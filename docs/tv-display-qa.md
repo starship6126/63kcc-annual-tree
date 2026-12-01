@@ -1,5 +1,13 @@
 # Mobile participation and TV presentation QA
 
+## Centered TV composition update — December 1, 2026
+
+The stage now has equal-width side columns around the main tree: KCC headquarters information on the left, the complete tree in the center, and the participant QR on the right. The three-column layout remains active at 4:3 and square sizes. Narrow portrait screens put the two information panels above the centered tree. CSS container units bound the artwork before hydration as well as after the existing measured-size effect runs.
+
+Actual headless Chromium rendering was checked at 1024×768, 800×600, 935×825, 1920×1080, 1024×1024, 768×1024, 390×844, 2560×720, 640×480 and 800×400. All ten final checks passed: the complete artwork frame and QR remained in the viewport, there was no horizontal page overflow, artwork proportions were preserved, and the tree center differed from the viewport center by at most 0.02 CSS pixels. All non-portrait cases kept the artwork at least 80% of the available work-area height. An initial square-screen clipping finding was corrected and the entire sweep was rerun. The 1024×768 screenshot was also visually inspected.
+
+Fresh presentation-helper tests: 40/40 passed. Source comparison confirmed the existing polling, authorization, pagination, expiry and draw logic was unchanged. This update only changes stage composition and artwork fitting. The browser evidence is for layout rendering, not a new interactive authentication or draw verification. Local screenshots and measured bounds are retained under `.local/stage-*`; the earlier browser-unavailability notes below describe the previous review only.
+
 ## Scope and evidence
 
 Baseline: `8bf0e4ea3b8d24dee49de74565d84ea717834f86`. This review covers the dependency-free `lib/presentation.ts`, its measured-layout/pagination/draw-transition tests, and a read-only inspection of the TV integration. The presentation must adapt to the actual available area without assuming any screen aspect ratio. Backend authorization, draw eligibility, retention and the 500-character server policy are unchanged.

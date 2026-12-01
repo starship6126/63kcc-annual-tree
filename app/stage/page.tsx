@@ -229,6 +229,11 @@ export default function StagePage() {
       <button className="btn btn-subtle" onClick={() => void fullscreen()} aria-label="전체화면 전환 · F 키"><Expand /><span>전체화면</span></button>
     </header>
     <div className="stage-workarea">
+      <aside className="stage-join-panel stage-info-panel" aria-label="KCC 본부 행사 안내">
+        <div className="stage-info-copy"><div className="stage-event-brand"><span className="stage-kcc-mark"><img src="/kcc-mark.jpg" alt="KCC 본부 마크" width="404" height="440" /></span><h1>63대 KCC 본부<br />애뉴얼파티</h1></div>
+        <p className="stage-letter-total"><strong>{event?.stats.letters ?? 0}</strong><span>장의 편지가 모였어요</span></p>
+        <p className="stage-event-time">2026.12.19 · 19:00–22:00 · 한국시간</p></div>
+      </aside>
       <section ref={sceneRef} className="stage-scene" aria-label="함께 채워가는 편지 트리">
         <div className="stage-tree-frame" style={treeFrameSize ?? undefined}>
           <img className="stage-background" src="/winter-tree.webp" alt="서울의 겨울 야경 앞에 서 있는 크리스마스 트리" />
@@ -239,10 +244,7 @@ export default function StagePage() {
         </div>
         <p className="stage-caption">{expired ? '함께여서 따뜻했던 우리의 밤' : '우리의 한 해가, 한 그루의 추억으로'}</p>
       </section>
-      <aside className="stage-join-panel" aria-label="휴대폰 참여 안내">
-        <div className="stage-info-copy"><div className="stage-event-brand"><span className="stage-kcc-mark"><img src="/kcc-mark.jpg" alt="KCC 본부 마크" width="404" height="440" /></span><h1>63대 KCC 본부<br />애뉴얼파티</h1></div>
-        <p className="stage-letter-total"><strong>{event?.stats.letters ?? 0}</strong><span>장의 편지가 모였어요</span></p>
-        <p className="stage-event-time">2026.12.19 · 19:00–22:00 · 한국시간</p></div>
+      <aside className="stage-join-panel stage-qr-panel" aria-label="휴대폰 참여 안내">
         <div className="stage-join-action"><div className="stage-join-qr"><img src="/join-qr.svg" alt="휴대폰으로 참여 사이트 열기 QR 코드" width="256" height="256" /></div>
         <div className="stage-join-copy"><p className="stage-join-title">휴대폰으로 편지 남기기</p>
         <p className="stage-join-url">kcc-annual-tree.vercel.app</p>

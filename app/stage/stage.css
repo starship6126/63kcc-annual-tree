@@ -48,12 +48,15 @@
 }
 .stage-workarea {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-  gap: clamp(12px, 3vmin, 56px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.8fr) minmax(0, 1fr);
+  grid-template-areas: "info tree qr";
+  gap: clamp(8px, 1.6vmin, 32px);
   min-width: 0;
   min-height: 0;
 }
 .stage-tv .stage-scene {
+  grid-area: tree;
+  container-type: size;
   position: relative;
   display: grid;
   place-items: center;
@@ -64,8 +67,8 @@
 }
 .stage-tree-frame {
   position: relative;
-  width: auto;
-  height: 100%;
+  width: min(100cqw, calc(100cqh * 2 / 3));
+  height: min(100cqh, calc(100cqw * 3 / 2));
   aspect-ratio: 2 / 3;
   isolation: isolate;
 }
@@ -100,7 +103,7 @@
 }
 .stage-join-panel {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   align-content: center;
   align-items: center;
   gap: clamp(8px, 2vmin, 32px);
@@ -110,6 +113,8 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
+.stage-info-panel { grid-area: info; }
+.stage-qr-panel { grid-area: qr; }
 .stage-info-copy,
 .stage-join-copy {
   display: flex;
@@ -121,14 +126,15 @@
 .stage-join-panel h1 {
   color: var(--text);
   font-family: 'Gowun Batang', serif;
-  font-size: clamp(22px, 4vmin, 76px);
+  font-size: clamp(18px, 3.2vmin, 64px);
   font-weight: 400;
   letter-spacing: -.03em;
   line-height: 1.2;
 }
 .stage-event-brand {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: clamp(10px, 1.6vmin, 28px);
   min-width: 0;
 }
@@ -169,9 +175,9 @@
 }
 .stage-event-time { font-variant-numeric: tabular-nums; }
 .stage-join-action {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   gap: clamp(12px, 2vmin, 32px);
   min-width: 0;
   min-height: 0;
@@ -377,17 +383,23 @@
 .stage-draw-modal .kcc-pinball { flex: 1; min-width: 0; min-height: 0; }
 .stage-demo-note { flex-shrink: 0; margin: 0 0 8px; color: var(--text-secondary); font-size: clamp(12px, 1.5vmin, 28px); line-height: 1.5; }
 
-/* The same content reflows; no screen shape turns into a long page. */
-@media (max-aspect-ratio: 6 / 5) {
-  .stage-workarea { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 34%); }
-  .stage-join-panel { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); grid-template-rows: minmax(0, 1fr); gap: clamp(12px, 2vmin, 32px); }
+/* Equal side tracks keep the tree at the viewport's geometric center.
+   Only narrow portrait screens move the side panels into a compact top band. */
+@media (max-aspect-ratio: 4 / 5) {
+  .stage-workarea { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 28%) minmax(0, 1fr); grid-template-areas: "info qr" "tree tree"; }
+  .stage-join-panel { align-items: start; }
+  .stage-info-copy { gap: 6px; }
+  .stage-event-brand { gap: 6px; }
+  .stage-kcc-mark { width: clamp(28px, 5vmin, 64px); }
+  .stage-join-panel h1 { font-size: clamp(16px, 3.2vmin, 40px); }
+  .stage-letter-total strong { font-size: clamp(22px, 4.5vmin, 56px); }
+  .stage-letter-total span, .stage-event-time { font-size: 12px; }
   .stage-tv .stage-controls { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .stage-tv .admin-actions { width: 100%; }
-  .stage-join-action { grid-template-columns: auto minmax(0, 1fr); gap: 12px; }
-  .stage-join-qr { width: clamp(64px, 18vmin, 256px); }
-}
-@media (min-aspect-ratio: 2 / 1) {
-  .stage-join-panel { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); grid-template-rows: minmax(0, 1fr); gap: clamp(12px, 2vmin, 32px); }
+  .stage-join-action { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; }
+  .stage-join-qr { width: clamp(64px, 16vmin, 192px); }
+  .stage-join-title { font-size: clamp(12px, 2vmin, 24px); }
+  .stage-code-note { display: none; }
 }
 @media (max-width: 720px) {
   .stage-tv .stage-header .btn span { display: none; }
