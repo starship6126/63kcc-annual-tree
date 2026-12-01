@@ -1,4 +1,4 @@
-/* Fit the presentation to the actual viewport; the picture keeps its own ratio. */
+/* One continuous painting keeps its full height; narrower viewports crop only its sides. */
 .stage-page.stage-tv {
   --stage-safe: clamp(8px, 3vmin, 72px);
   position: relative;
@@ -10,6 +10,7 @@
   min-height: 0;
   padding: var(--stage-safe);
   overflow: hidden;
+  overflow: clip;
   background: #050d19;
 }
 .stage-tv .lucide {
@@ -22,46 +23,80 @@
   display: grid;
   height: 100%;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2.8fr) minmax(0, 1fr);
-  grid-template-areas: "info tree qr";
+  grid-template-areas: "info . qr";
   gap: clamp(8px, 1.6vmin, 32px);
   min-width: 0;
   min-height: 0;
+  pointer-events: none;
+}
+.stage-panorama {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  overflow: clip;
+  pointer-events: none;
+}
+.stage-panorama-image {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: calc(100vh * 16 / 9);
+  width: calc(100svh * 16 / 9);
+  width: calc(100dvh * 16 / 9);
+  height: 100%;
+  max-width: none;
+  transform: translateX(-50%);
+}
+.stage-panorama-ambience { display: none; }
+@media (min-aspect-ratio: 16 / 9) {
+  .stage-panorama-ambience {
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    object-fit: cover;
+    filter: blur(24px) brightness(.6);
+    transform: scale(1.04);
+  }
+  .stage-panorama-image {
+    mask-image: linear-gradient(to right, transparent, #000 3%, #000 97%, transparent);
+  }
 }
 .stage-tv .stage-scene {
-  grid-area: tree;
+  position: absolute;
+  inset: 0;
   z-index: 1;
-  container-type: size;
-  position: relative;
   display: grid;
   place-items: center;
   min-width: 0;
   min-height: 0;
-  height: auto;
   overflow: hidden;
+  overflow: clip;
+  pointer-events: none;
 }
 .stage-tree-frame {
-  position: relative;
-  width: min(100cqw, calc(100cqh * 2 / 3));
-  height: min(100cqh, calc(100cqw * 3 / 2));
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100vh * 2 / 3);
+  width: calc(100svh * 2 / 3);
+  width: calc(100dvh * 2 / 3);
+  height: 100vh;
+  height: 100svh;
+  height: 100dvh;
   aspect-ratio: 2 / 3;
   isolation: isolate;
 }
-.stage-tv .stage-background {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  object-fit: contain;
-  transform: none;
-}
-.stage-tv .stage-shade {
-  background: linear-gradient(180deg, rgba(7,22,42,.08), transparent 55%, rgba(7,22,42,.48));
-}
+.stage-tv .stage-ornament { pointer-events: auto; }
 .stage-tv .stage-ornaments {
-  inset: 0;
+  /* Calibrate only this wide painting; ornament shapes keep their own ratio. */
+  inset: 1.54% 0 auto;
   width: 100%;
-  height: 100%;
+  height: 101.6%;
   aspect-ratio: auto;
   transform: none;
 }
@@ -78,6 +113,7 @@
   padding: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  pointer-events: none;
 }
 .stage-info-panel { grid-area: info; }
 .stage-qr-panel { grid-area: qr; padding-bottom: 112px; }
@@ -88,6 +124,17 @@
   align-items: flex-start;
   gap: clamp(6px, 1vmin, 24px);
   min-width: 0;
+}
+.stage-info-copy,
+.stage-join-action { position: relative; isolation: isolate; pointer-events: auto; text-shadow: 0 2px 12px rgba(0,0,0,.65); }
+.stage-info-copy::before,
+.stage-join-action::before {
+  position: absolute;
+  inset: -16%;
+  z-index: -1;
+  background: radial-gradient(ellipse, rgba(3,10,20,.54), rgba(3,10,20,.18) 54%, transparent 75%);
+  content: '';
+  pointer-events: none;
 }
 .stage-join-panel h1 {
   color: var(--text);
@@ -300,27 +347,7 @@
 .stage-draw-modal .kcc-pinball { flex: 1; min-width: 0; min-height: 0; }
 .stage-demo-note { flex-shrink: 0; margin: 0 0 8px; color: var(--text-secondary); font-size: clamp(12px, 1.5vmin, 28px); line-height: 1.5; }
 
-/* Quiet sky on the side panels; the sleigh has its own layer above the painting. */
-.stage-night-sky {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  background: radial-gradient(ellipse at 50% 42%, rgba(18,48,83,.5), transparent 62%), linear-gradient(180deg, #030914, #08182d 62%, #091a2d);
-  pointer-events: none;
-}
-.stage-sky-star {
-  position: absolute;
-  width: var(--star-size);
-  height: var(--star-size);
-  border-radius: 50%;
-  background: #f2e7c9;
-  opacity: .45;
-  animation: stageStarTwinkle var(--star-duration) ease-in-out var(--star-delay) infinite;
-  pointer-events: none;
-}
-.stage-sky-star.star-accent::before, .stage-sky-star.star-accent::after { position: absolute; top: 50%; left: 50%; width: 7px; height: 1px; background: rgba(242,231,201,.6); content: ''; transform: translate(-50%, -50%); }
-.stage-sky-star.star-accent::after { transform: translate(-50%, -50%) rotate(90deg); }
+/* The sleigh floats over the painting and below the event information. */
 .stage-sleigh-flight {
   position: absolute;
   top: 6vh;
@@ -332,18 +359,16 @@
   will-change: transform;
 }
 .stage-sleigh-image { width: 100%; height: auto; opacity: 1; filter: drop-shadow(0 0 2px rgba(248,224,176,.5)); animation: stageSleighFloat 12s ease-in-out -3s infinite; }
-.stage-tree-top-star { position: absolute; top: 16.4%; left: 50%; z-index: 5; width: 7%; height: auto; overflow: visible; transform: translate(-50%, -90%); filter: drop-shadow(0 0 7px rgba(244,205,100,.28)); pointer-events: none; }
+.stage-tree-top-star { position: absolute; top: 18.2%; left: 50%; z-index: 5; width: 7%; height: auto; overflow: visible; transform: translate(-50%, -90%); filter: drop-shadow(0 0 7px rgba(244,205,100,.28)); pointer-events: none; }
 .stage-floating-tools { position: absolute; top: var(--stage-safe); right: var(--stage-safe); left: var(--stage-safe); z-index: 5; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
 .stage-floating-icon { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 10px; border: 0; border-radius: 8px; background: rgba(5,13,25,.2); color: var(--text-secondary); pointer-events: auto; }
 .stage-floating-icon:hover { background: rgba(244,236,222,.08); color: var(--text); }
 .stage-floating-actions { position: absolute; right: var(--stage-safe); bottom: var(--stage-safe); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-width: calc((100% - var(--stage-safe) * 2 - clamp(8px,1.6vmin,32px) * 2) / 4.8); }
 .stage-plain-button { min-height: 44px; padding: 8px 12px; border: 1px solid rgba(244,236,222,.22); border-radius: 8px; background: rgba(5,13,25,.28); color: var(--text); font-size: clamp(12px,1.5vmin,20px); line-height: 1.5; white-space: nowrap; }
 .stage-plain-button:hover:not(:disabled) { background: rgba(244,236,222,.08); }
-@keyframes stageStarTwinkle { 0%, 100% { opacity: .18; } 50% { opacity: .78; } }
 @keyframes stageSleighCross { from { transform: translate3d(calc(-100% - 2vw),0,0); } to { transform: translate3d(calc(100vw + 2vw),0,0); } }
 @keyframes stageSleighFloat { 0%,100% { transform: translateY(-.25vh); } 50% { transform: translateY(.25vh); } }
 @media (prefers-reduced-motion: reduce) {
-  .stage-sky-star { animation: none; opacity: .6; }
   .stage-sleigh-flight { left: 8%; top: 10%; animation: none; transform: none; will-change: auto; }
   .stage-sleigh-image { animation: none; transform: none; }
 }
@@ -351,7 +376,7 @@
 /* Equal side tracks keep the tree at the viewport's geometric center.
    Only narrow portrait screens move the side panels into a compact top band. */
 @media (max-aspect-ratio: 4 / 5) {
-  .stage-workarea { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 28%) minmax(0, 1fr); grid-template-areas: "info qr" "tree tree"; }
+  .stage-workarea { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 28%) minmax(0, 1fr); grid-template-areas: "info qr" ". ."; }
   .stage-join-panel { align-items: start; }
   .stage-info-copy { gap: 6px; }
   .stage-event-brand { gap: 6px; }
@@ -362,7 +387,9 @@
   .stage-info-panel { padding-top: 48px; }
   .stage-qr-panel { padding-top: 48px; padding-bottom: 0; }
   .stage-floating-actions { left: var(--stage-safe); right: var(--stage-safe); max-width: none; justify-content: center; flex-wrap: nowrap; }
-  .stage-join-action { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; }
+  .stage-qr-panel { justify-items: end; text-align: right; }
+  .stage-qr-panel .stage-join-action { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  .stage-qr-panel .stage-join-copy { align-items: flex-end; }
   .stage-join-qr { width: clamp(64px, 16vmin, 192px); }
   .stage-join-title { font-size: clamp(12px, 2vmin, 24px); }
   .stage-code-note { display: none; }
@@ -375,7 +402,7 @@
 @media (max-width: 420px) {
   .stage-letter-navigation .btn .lucide { display: none; }
   .stage-join-action { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .stage-join-qr { width: 64px; justify-self: start; }
+  .stage-join-qr { width: 64px; justify-self: end; }
   .stage-code-note { display: none; }
 }
 @media (max-height: 420px) {

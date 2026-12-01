@@ -157,8 +157,8 @@ export default function StagePage() {
     const scene = sceneRef.current;
     if (!scene) return;
     const measure = () => {
-      const width = Math.max(1, Math.min(scene.clientWidth, scene.clientHeight * 2 / 3));
-      const height = width * 3 / 2;
+      const height = Math.max(1, scene.clientHeight);
+      const width = height * 2 / 3;
       setTreeFrameSize(previous => previous && Math.abs(previous.width - width) < .5 && Math.abs(previous.height - height) < .5 ? previous : { width, height });
     };
     measure();
@@ -219,21 +219,13 @@ export default function StagePage() {
   const expired = event?.phase === 'expired';
   const ornaments = event?.readingOpen ? letters : event?.ornaments ?? [];
   return <><StageMusic />{drawView ? <DrawScreen draw={drawView} demo={drawView.drawnAt === 'demo'} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
-    <StageAtmosphere />
-    <div className="stage-floating-tools">
-      <Link href="/" className="stage-floating-icon" aria-label="편지 트리로 돌아가기"><ArrowLeft /></Link>
-      <button className="stage-floating-icon" onClick={() => void fullscreen()} aria-label="전체화면 전환"><Expand /></button>
+    <div className="stage-panorama" aria-hidden="true">
+      <img className="stage-panorama-ambience" src="/winter-tree-wide.webp" alt="" width="1920" height="1080" />
+      <img className="stage-panorama-image" src="/winter-tree-wide.webp" alt="" width="1920" height="1080" />
     </div>
-    <div className="stage-workarea">
-      <aside className="stage-join-panel stage-info-panel" aria-label="KCC 본부 행사 안내">
-        <div className="stage-info-copy"><div className="stage-event-brand"><span className="stage-kcc-mark"><img src="/kcc-mark.jpg" alt="KCC 본부 마크" width="404" height="440" /></span><h1>63대 KCC 본부<br />애뉴얼파티</h1></div>
-        <p className="stage-letter-total"><strong>{event?.stats.letters ?? 0}</strong><span>장의 편지가 모였어요</span></p>
-        <p className="stage-event-time">2026.12.19</p></div>
-      </aside>
+    <StageAtmosphere />
       <section ref={sceneRef} className="stage-scene" aria-label="함께 채워가는 편지 트리">
         <div className="stage-tree-frame" style={treeFrameSize ?? undefined}>
-          <img className="stage-background" src="/winter-tree.webp" alt="서울의 겨울 야경 앞에 서 있는 크리스마스 트리" />
-          <div className="stage-shade" />
           <svg className="stage-tree-top-star" viewBox="0 0 100 100" aria-hidden="true" focusable="false">
             <defs><linearGradient id="stage-top-star-gold" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#fff3ba" /><stop offset=".48" stopColor="#ecc565" /><stop offset="1" stopColor="#bc8738" /></linearGradient></defs>
             <path d="M50 4 63.6 33 95 37.1 72 59.2 77.7 90.6 50 75.2 22.3 90.6 28 59.2 5 37.1 36.4 33Z" fill="url(#stage-top-star-gold)" stroke="#f8e3a1" strokeWidth="1.2" />
@@ -244,6 +236,17 @@ export default function StagePage() {
           </div>
         </div>
       </section>
+    <div className="stage-floating-tools">
+      <Link href="/" className="stage-floating-icon" aria-label="편지 트리로 돌아가기"><ArrowLeft /></Link>
+      <button className="stage-floating-icon" onClick={() => void fullscreen()} aria-label="전체화면 전환"><Expand /></button>
+    </div>
+    <div className="stage-workarea">
+      <aside className="stage-join-panel stage-info-panel" aria-label="KCC 본부 행사 안내">
+        <div className="stage-info-copy"><div className="stage-event-brand"><span className="stage-kcc-mark"><img src="/kcc-mark.jpg" alt="KCC 본부 마크" width="404" height="440" /></span><h1>63대 KCC 본부<br />애뉴얼파티</h1></div>
+        <p className="stage-letter-total"><strong>{event?.stats.letters ?? 0}</strong><span>장의 편지가 모였어요</span></p>
+        <p className="stage-event-time">2026.12.19</p></div>
+      </aside>
+
       <aside className="stage-join-panel stage-qr-panel" aria-label="휴대폰 참여 안내">
         <div className="stage-join-action"><div className="stage-join-qr"><img src="/join-qr.svg" alt="휴대폰으로 참여 사이트 열기 QR 코드" width="256" height="256" /></div>
         <div className="stage-join-copy"><p className="stage-join-title">휴대폰으로 편지 남기기</p>
