@@ -8,7 +8,6 @@ import { ornamentPosition } from '../../lib/ornament-layout';
 import { getPresentationLimits, paginateLetter, shouldAutoPresentDraw } from '../../lib/presentation';
 import { api } from '../../components/api';
 import { Modal, OrnamentIcon } from '../../components/ui';
-import { demoDraw } from '../../components/demo-draw';
 import DrawScreen from '../../components/DrawScreen';
 import StageAtmosphere from '../../components/StageAtmosphere';
 import StageOrnament from '../../components/StageOrnament';
@@ -241,10 +240,9 @@ export default function StagePage() {
   const expired = event?.phase === 'expired';
   const ornaments = event?.readingOpen ? letters : event?.ornaments ?? [];
   return <><StageMusic>{!drawView ? <>
-      <button data-draw-trigger className="stage-plain-button" disabled={expired} onClick={() => { if (!isExpired()) { setSelectedLetterId(null); setLetterPage(0); setDrawView(demoDraw); } }}>화면체험</button>
       <button data-draw-trigger className="stage-plain-button" aria-busy={busy} disabled={busy || expired || (!event?.draw && (!event?.isAdmin || event?.writingOpen || !event?.readingOpen || (event?.stats.eligible ?? 0) < 3))} onClick={() => void startDraw()}>럭키드로우</button>
       <button type="button" data-stage-fullscreen onClick={() => void fullscreen()} aria-label="전체화면 전환"><Expand /><span>전체화면</span></button>
-    </> : null}</StageMusic>{drawView ? <DrawScreen draw={drawView} demo={drawView.drawnAt === 'demo'} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
+    </> : null}</StageMusic>{drawView ? <DrawScreen draw={drawView} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
     <div className="stage-panorama" aria-hidden="true">
       <img className="stage-panorama-image" src="/winter-tree-stage-photo.webp" alt="" width="1920" height="1080" />
     </div>

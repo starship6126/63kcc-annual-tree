@@ -7,7 +7,7 @@ import type { Draw } from '../lib/types';
 
 const Pinball = dynamic(() => import('./Pinball'), { ssr: false, loading: () => <p className="draw-screen-loading" role="status">추첨 화면을 준비하고 있어요.</p> });
 
-export default function DrawScreen({ draw, demo = false, onBack }: { draw: Draw; demo?: boolean; onBack: () => void }) {
+export default function DrawScreen({ draw, demo = false, onBack, backLabel = '트리로 돌아가기' }: { draw: Draw; demo?: boolean; onBack: () => void; backLabel?: string }) {
   const backRef = useRef<HTMLButtonElement>(null);
   const backCallback = useRef(onBack);
   const closing = useRef(false);
@@ -78,12 +78,13 @@ export default function DrawScreen({ draw, demo = false, onBack }: { draw: Draw;
   }, [leave, toggleFullscreen]);
 
   return <main className="draw-screen" aria-labelledby="draw-screen-title">
+    <div className="draw-screen-background" aria-hidden="true"><img src="/winter-tree-stage-photo.webp" alt="" width="2560" height="1440" /></div>
     <header className="draw-screen-header">
-      <button ref={backRef} type="button" className="draw-screen-control draw-screen-back" onClick={leave} aria-label="트리로 돌아가기"><ArrowLeft /><span>트리로 돌아가기</span></button>
+      <button ref={backRef} type="button" className="draw-screen-control draw-screen-back" onClick={leave} aria-label={backLabel}><ArrowLeft /><span>{backLabel}</span></button>
       <h1 id="draw-screen-title">{demo ? '럭키드로우 체험' : '오늘 밤의 럭키드로우'}</h1>
       <button type="button" className="draw-screen-control draw-screen-expand" onClick={() => { void toggleFullscreen(); }} aria-label={fullscreen ? '전체화면 해제 · F 키' : '전체화면 확대 · F 키'}>{fullscreen ? <Minimize /> : <Expand />}<span>{fullscreen ? '확대 해제' : '화면 확대'}</span></button>
     </header>
-    {demo ? <p className="draw-screen-note">가상 닉네임 체험 · 실제 추첨에는 영향이 없어요</p> : null}
+    {demo ? <p className="draw-screen-note">가상 실명 체험 · 실제 추첨에는 영향이 없어요</p> : null}
     <section className="draw-screen-content" aria-label="참여자 장식 핀볼 추첨"><Pinball key={draw.drawnAt} entrants={draw.entrants} winners={draw.winners} seed={draw.seed} engineVersion={draw.engineVersion} autoStart presentation /></section>
   </main>;
 }

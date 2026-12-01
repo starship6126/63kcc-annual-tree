@@ -7,7 +7,11 @@ export interface Letter {
   id: string; body: string; ornament: Ornament; recipientId: string | null; recipientName?: string;
   createdAt: string; hidden?: boolean; senderVisibility?: SenderVisibility; senderName?: string;
 }
-export interface Ticket { id: string; nickname: string; ornament: Ornament }
+export interface Ticket {
+  id: string; realName?: string; ornament: Ornament;
+  /** Compatibility display field. New draw responses put the real name here too. */
+  nickname: string;
+}
 export interface DrawFinish { ticketId: string; timeMs: number; rank: number }
 export interface Draw {
   entrants: Ticket[]; winners: Ticket[]; drawnAt: string;

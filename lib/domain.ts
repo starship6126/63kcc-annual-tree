@@ -148,7 +148,18 @@ export function listLetters(state: State, memberId: string, mode: string, now = 
 export function eligibleTickets(state: State): Ticket[] {
   const firstLetter = new Map<string, StoredLetter>();
   for (const l of state.letters) if (!l.hidden && !firstLetter.has(l.authorId)) firstLetter.set(l.authorId, l);
-  return state.participants.filter(p => firstLetter.has(p.id)).map(p => ({ id: p.ticketId, nickname: p.nickname, ornament: firstLetter.get(p.id)!.ornament }));
+  return state.participants.filter(p => firstLetter.has(p.id)).map(p => ({ id: p.ticketId, realName: p.realName, nickname: p.realName, ornament: firstLetter.get(p.id)!.ornament }));
+}
+/** Resolve saved tickets without changing their IDs, race order, or persisted result. */
+export function safeDraw(state: State, draw: Draw): Draw {
+  const members = new Map(state.participants.map(p => [p.ticketId, p.realName]));
+  const display = (ticket: Ticket): Ticket => {
+    const realName = members.get(ticket.id)?.trim() || ticket.realName?.trim() || '이름 확인 필요';
+    // Old clients read nickname. Returning the same real name preserves them
+    // without publishing a nickname-to-real-name association.
+    return { id: ticket.id, realName, nickname: realName, ornament: ticket.ornament };
+  };
+  return { ...draw, entrants: draw.entrants.map(display), winners: draw.winners.map(display) };
 }
 export function reveal(state: State, now = Date.now()) {
   assertAlive(state, now);
@@ -207,7 +218,7 @@ export function eventView(state: State, memberId: string | null, isAdmin: boolea
       const nickname = l.recipientId === null ? nicknames.get(l.authorId) : undefined;
       return { id: l.id, ornament: l.ornament, ...(nickname ? { nickname } : {}) };
     }),
-    me: alive ? safeMember(state.participants.find(p => p.id === memberId)) : null, isAdmin, draw: alive ? state.draw : null };
+    me: alive ? safeMember(state.participants.find(p => p.id === memberId)) : null, isAdmin, draw: alive && state.draw ? safeDraw(state, state.draw) : null };
 }
 export function throttle(state: State, key: string, now = Date.now()): boolean {
   state.attempts = state.attempts.filter(x => x.until > now);

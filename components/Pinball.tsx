@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Ornament, Ticket } from '../lib/types';
 import { advanceDrawRace, createDrawRace, getRaceCorridor, RACE_DURATION_MS, RACE_MAP, RACE_PEGS, RACE_SLOPES, RACE_TRACK_POINTS, type DrawRace, type RaceFinish } from '../lib/draw-race';
 import { shortenDrawLabel } from '../lib/draw-map';
+import { drawTicketName } from '../lib/draw-identity';
 
 interface PinballProps {
   entrants: Ticket[]; winners: Ticket[]; seed?: string; engineVersion?: number;
@@ -101,7 +102,7 @@ function paintRace(context: CanvasRenderingContext2D, race: DrawRace, tickets: T
     if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
   });
   [...RACE_TRACK_POINTS].reverse().forEach(([fraction, center, half]) => context.lineTo((center + half) * RACE_MAP.width, fraction * RACE_MAP.height));
-  context.closePath(); context.fillStyle = 'rgba(24,48,42,.64)'; context.fill();
+  context.closePath(); context.fillStyle = '#18302a'; context.fill();
   for (const side of [-1, 1]) {
     context.beginPath();
     RACE_TRACK_POINTS.forEach(([fraction, center, half], index) => {
@@ -146,7 +147,7 @@ function paintRace(context: CanvasRenderingContext2D, race: DrawRace, tickets: T
     if (y < -20 || y > height + 20 || x < -20 || x > width + 20) continue;
     const opacity = ballOpacity(ball.finishedAtMs); if (opacity === 0) continue;
     context.save(); context.globalAlpha = opacity;
-    const name = shortenDrawLabel(tickets[ball.index].nickname, width < 480 ? 8 : 10);
+    const name = shortenDrawLabel(drawTicketName(tickets[ball.index]), width < 480 ? 8 : 10);
     const length = context.measureText(name).width;
     let labelX = x + ball.radius * scale + 4;
     if (labelX + length > width - 4) labelX = x - ball.radius * scale - 4 - length;
@@ -257,28 +258,28 @@ export default function Pinball({ entrants, winners, seed, engineVersion, onComp
     ? results.length >= 3 ? '먼저 도착한 세 사람, 축하해요' : '도착 결과를 확인하고 있어요'
     : results.length ? `${results.length}명이 도착했어요` : '먼저 도착선에 닿는 세 사람은 누구일까요';
   return (
-    <section ref={sectionRef} className="kcc-pinball" data-scene={scene} data-race-mode={seeded ? 'seeded' : 'legacy'} data-presentation={presentation ? 'true' : undefined} aria-label="닉네임 장식 럭키드로우">
+    <section ref={sectionRef} className="kcc-pinball" data-scene={scene} data-race-mode={seeded ? 'seeded' : 'legacy'} data-presentation={presentation ? 'true' : undefined} aria-label="실명 장식 럭키드로우">
       <div className="kcc-pinball-layout">
         <p className="kcc-pinball-meta"><span>{count}명 참여</span><span>1인 1개</span><span>2등 3명</span></p>
         {seeded && compatible ? <div className="kcc-pinball-field" ref={fieldRef}>
-          <canvas ref={canvasRef} role="img" aria-label={`${count}명의 닉네임 장식이 고정된 코스를 내려가요. 실제 도착선을 먼저 통과한 세 사람이 당첨돼요.`} />
+          <canvas ref={canvasRef} role="img" aria-label={`${count}명의 이름이 적힌 장식이 고정된 코스를 내려가요. 실제 도착선을 먼저 통과한 세 사람이 당첨돼요.`} />
         </div> : <div className="kcc-pinball-legacy"><p>{status}</p><span>{compatible ? snapshot.legacyWinners.length ? '이전 추첨에서 저장된 당첨자를 보여드려요.' : '운영자에게 추첨 기록을 확인해 주세요.' : '이 추첨은 현재 화면에서 재생할 수 없어요.'}</span></div>}
         <div className="kcc-pinball-outcome" tabIndex={presentation ? 0 : undefined} role="region" aria-label="추첨 진행과 결과">
-          {scene === 'ready' ? <div className="kcc-pinball-start"><p>내 닉네임 공을 찾아보세요</p><button type="button" onClick={start} disabled={!valid}>{valid ? '추첨 시작하기' : '참여자를 기다리고 있어요'}<span aria-hidden="true">↘</span></button><span>도착선을 먼저 통과한 세 사람이 당첨돼요</span></div> : <>
-            <div className="kcc-pinball-progress"><p>{status}</p>{seeded && compatible && <><output aria-label="추첨 남은 시간">{remaining}<small>초</small></output><span>{reducedMotion ? '동작을 줄여 도착선을 보여드려요' : '각 공 옆에서 닉네임을 확인해보세요'}</span><div className="kcc-pinball-progress-track" aria-hidden="true"><i style={{ width: `${Math.min(100, elapsedMs / RACE_DURATION_MS * 100)}%` }} /></div></>}</div>
-            {results.length > 0 && <div className="kcc-pinball-winners" aria-label={seeded ? '실제 도착 순서로 정해진 2등 당첨자' : '저장된 2등 당첨자'}>{results.map(({ ticket, rank, timeMs }) => <div className="kcc-pinball-winner" key={ticket.id} data-ticket-id={ticket.id} data-finish-rank={seeded ? rank : undefined} data-finish-time={timeMs ?? undefined}><span className="kcc-pinball-place">2등{seeded ? ` · ${rank}번째 도착` : ''}</span><strong>{ticket.nickname}</strong></div>)}</div>}
+          {scene === 'ready' ? <div className="kcc-pinball-start"><p>내 이름이 적힌 공을 찾아보세요</p><button type="button" onClick={start} disabled={!valid}>{valid ? '추첨 시작하기' : '참여자를 기다리고 있어요'}<span aria-hidden="true">↘</span></button><span>도착선을 먼저 통과한 세 사람이 당첨돼요</span></div> : <>
+            <div className="kcc-pinball-progress"><p>{status}</p>{seeded && compatible && <><output aria-label="추첨 남은 시간">{remaining}<small>초</small></output><span>{reducedMotion ? '동작을 줄여 도착선을 보여드려요' : '각 공 옆에서 이름을 확인해보세요'}</span><div className="kcc-pinball-progress-track" aria-hidden="true"><i style={{ width: `${Math.min(100, elapsedMs / RACE_DURATION_MS * 100)}%` }} /></div></>}</div>
+            {results.length > 0 && <div className="kcc-pinball-winners" aria-label={seeded ? '실제 도착 순서로 정해진 2등 당첨자' : '저장된 2등 당첨자'}>{results.map(({ ticket, rank, timeMs }) => <div className="kcc-pinball-winner" key={ticket.id} data-ticket-id={ticket.id} data-finish-rank={seeded ? rank : undefined} data-finish-time={timeMs ?? undefined}><span className="kcc-pinball-place">2등{seeded ? ` · ${rank}번째 도착` : ''}</span><strong>{drawTicketName(ticket)}</strong></div>)}</div>}
           </>}
-          <details className="kcc-pinball-roster"><summary>참여 닉네임 {count}명 보기</summary><ul>{snapshot.entrants.map(ticket => <li key={ticket.id}>{ticket.nickname}</li>)}</ul></details>
+          <details className="kcc-pinball-roster"><summary>참여자 실명 {count}명 보기</summary><ul>{snapshot.entrants.map(ticket => <li key={ticket.id}>{drawTicketName(ticket)}</li>)}</ul></details>
         </div>
       </div>
-      <div className="kcc-pinball-live" role="status" aria-live="polite">{scene === 'ready' ? '' : `${status}.${results.length ? ` 당첨자 ${results.map(({ ticket }) => ticket.nickname).join(', ')}` : ''}`}</div>
+      <div className="kcc-pinball-live" role="status" aria-live="polite">{scene === 'ready' ? '' : `${status}.${results.length ? ` 당첨자 ${results.map(({ ticket }) => drawTicketName(ticket)).join(', ')}` : ''}`}</div>
       <style>{`
         .kcc-pinball{width:100%;max-width:900px;margin:0 auto;color:#eee6d7;font-family:inherit;position:relative;min-width:0}
         .kcc-pinball *{box-sizing:border-box}.kcc-pinball-layout{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 360px auto;gap:12px}
         .kcc-pinball-meta{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;margin:0;padding:0;font-size:12px;line-height:1.5;color:#bdc2b7;font-variant-numeric:tabular-nums}
         .kcc-pinball-meta>span+span:before{content:'·';padding:0 12px;color:#7e8c86}
         .kcc-pinball-legacy{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px;color:#eee6d7}.kcc-pinball-legacy p{font-size:clamp(20px,3vmin,32px);margin:0}.kcc-pinball-legacy span{font-size:14px;color:#a8b1a7}.kcc-pinball[data-presentation='true'] .kcc-pinball-legacy{grid-column:1;grid-row:2}
-        .kcc-pinball-field{position:relative;width:100%;height:100%;min-height:0;min-width:0;overflow:hidden}
+        .kcc-pinball-field{position:relative;width:100%;height:100%;min-height:0;min-width:0;overflow:hidden;background:none}
         .kcc-pinball-field canvas{display:block;width:100%;height:100%;font-family:inherit}
         .kcc-pinball-outcome{border-top:1px solid #bfa87836;padding:16px 0 0;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;display:flex;flex-direction:column;gap:16px}
         .kcc-pinball-start{text-align:center}.kcc-pinball-start p{font-size:18px;line-height:1.5;margin:0 0 16px}.kcc-pinball-start>span{display:block;font-size:12px;line-height:1.6;color:#a8b1a7;margin-top:12px}

@@ -134,7 +134,7 @@ describe('public ornament nickname metadata', () => {
       { id: privateEntry.id, ornament: 'heart' },
     ]);
     expect(view.stats).toMatchObject({ letters: 4, eligible: 1 });
-    expect(eligibleTickets(state)).toEqual([{ id: state.participants[0].ticketId, nickname: '별명0', ornament: 'star' }]);
+    expect(eligibleTickets(state)).toEqual([{ id: state.participants[0].ticketId, realName: '실명0', nickname: '실명0', ornament: 'star' }]);
   });
 
   it('omits a label for an orphaned public letter rather than substituting the viewer nickname', () => {

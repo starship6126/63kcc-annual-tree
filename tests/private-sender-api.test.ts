@@ -41,7 +41,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
-describe('private letters stay private from management privileges', () => {
+describe('management letter lists redact private bodies', () => {
   it.each([false, true])('redacts legacy operator-readable private bodies when readingOpen=%s', async readingOpen => {
     const old = write(memory.state!, 0, 1, 'LEGACY-PRIVATE-SENTINEL');
     Object.assign(old, { operatorReadable: true, senderVisibility: 'named', senderName: 'STORED-FORGED-NAME' });
@@ -95,7 +95,7 @@ describe('private sender identity is chosen by the author and disclosed only to 
     expect(inbox.data.letters.find((entry: { id: string }) => entry.id === id)).toMatchObject({ senderVisibility: 'named', senderName: author.realName });
   });
 
-  it('recognizes a separate member cookie without granting management privileges access to unrelated private mail', async () => {
+  it('uses the separate member identity on participant mail routes even when an operator cookie is present', async () => {
     const created = await create({ senderVisibility: 'named' }); expect(created.status).toBe(201); const id = created.data.letter.id;
     for (const mode of ['mine', 'inbox']) expect((await request(`letters?mode=${mode}`, { cookie: operator() })).status).toBe(401);
     expect((await get(id, operator())).status).toBe(401);

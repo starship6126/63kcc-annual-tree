@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { readState, transact } from '@/lib/store';
 import { attemptAdmission } from '@/lib/admission';
 import { deleteUnusedParticipationCodes, issueParticipationCodes, participationCodeInventory } from '@/lib/participation-codes';
-import { AppError, assertAlive, drawWinners, eraseEvent, eventView, finishDraw, getLetter, isDrawDue, isReadingOpen, listLetters, memberFor, removeLetter, reveal, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle, type State } from '@/lib/domain';
+import { AppError, assertAlive, drawWinners, eraseEvent, eventView, finishDraw, getLetter, isDrawDue, isReadingOpen, listLetters, memberFor, removeLetter, reveal, safeDraw, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle, type State } from '@/lib/domain';
 import { digest, equal, isParticipationCode, normalizeCode, readSession, signSession } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
@@ -49,7 +49,8 @@ async function handleGet(req: NextRequest, path: string[]) {
     if (!key || !equal(req.headers.get('authorization') || '', `Bearer ${key}`)) throw new AppError(401, '인증이 필요해요.');
     return json({ ok: true, automaticCleanup: false });
   }
-  if (joined === 'admin') admin(req);
+  const isAdminPreview = path.length === 3 && path[0] === 'admin' && path[1] === 'letters';
+  if (joined === 'admin' || isAdminPreview) admin(req);
   let state = await readState();
   if ((joined === 'event' || joined === 'admin') && isDrawDue(state)) {
     state = await transact(latest => {
@@ -72,6 +73,12 @@ async function handleGet(req: NextRequest, path: string[]) {
       participants: alive ? state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName })) : [] });
   }
   assertAlive(state);
+  if (isAdminPreview) {
+    const letter = state.letters.find(letter => letter.id === path[2]);
+    if (!letter) throw new AppError(404, '편지를 찾을 수 없어요.');
+    return json({ letter: { id: letter.id, body: letter.body, ornament: letter.ornament,
+      recipientId: letter.recipientId === null ? null : 'private', createdAt: letter.createdAt, hidden: letter.hidden } });
+  }
   if (joined === 'people') {
     member(req, state);
     const query = (req.nextUrl.searchParams.get('q') || '').normalize('NFKC').trim();
@@ -135,8 +142,8 @@ async function handleWrite(req: NextRequest, path: string[]) {
       const result = await transact(state => reveal(state));
       return json(result);
     }
-    if (req.method === 'POST' && joined === 'admin/draw') return json({ draw: await transact(state => drawWinners(state)) });
-    if (req.method === 'POST' && joined === 'admin/draw/finish') return json({ draw: await transact(state => finishDraw(state)) });
+    if (req.method === 'POST' && joined === 'admin/draw') return json({ draw: await transact(state => safeDraw(state, drawWinners(state))) });
+    if (req.method === 'POST' && joined === 'admin/draw/finish') return json({ draw: await transact(state => safeDraw(state, finishDraw(state))) });
     if (req.method === 'PATCH' && path.length === 3 && path[1] === 'letters') {
       if (typeof input.hidden !== 'boolean') throw new AppError(400, '숨김 상태를 확인해주세요.');
       await transact(state => {

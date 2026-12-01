@@ -150,13 +150,63 @@ describe('server-authoritative finish-line race protocol', () => {
     expect(memory.state!.draw).toEqual(expected);
   });
 
-  it('returns existing legacy saved results unchanged without a new seed or race', async () => {
+  it('projects legacy saved results to registered real names without changing the stored result or starting a race', async () => {
     const entrants = memory.state!.participants.slice(0, 3).map(participant => ({ id: participant.ticketId, nickname: participant.nickname, ornament: 'star' as const }));
-    const legacy = { entrants, winners: entrants, drawnAt: new Date(OPEN - 10 * 60_000).toISOString() };
+    const legacy = { entrants, winners: [...entrants].reverse(), drawnAt: new Date(OPEN - 10 * 60_000).toISOString() };
+    const projected = (entries: typeof entrants) => entries.map(entry => {
+      const name = memory.state!.participants.find(participant => participant.ticketId === entry.id)!.realName;
+      return { ...entry, realName: name, nickname: name };
+    });
+    const expected = { ...legacy, entrants: projected(legacy.entrants), winners: projected(legacy.winners) };
     memory.state!.draw = structuredClone(legacy);
-    const poll = await request('event'); expect(poll.data.draw).toEqual(legacy); expect(memory.writes).toBe(0);
-    expect((await start()).data.draw).toEqual(legacy);
-    expect((await finish()).data.draw).toEqual(legacy);
+    const poll = await request('event'); expect(poll.data.draw).toEqual(expected); expect(memory.writes).toBe(0);
+    expect((await request('admin', { cookie: operator() })).data.event.draw).toEqual(expected);
+    expect((await start()).data.draw).toEqual(expected);
+    expect((await finish()).data.draw).toEqual(expected);
     expect(memory.state!.draw).toEqual(legacy);
+  });
+
+  it('uses registered real names in both ticket label fields for new race responses', async () => {
+    const result = await start(); expect(result.status).toBe(200);
+    for (const ticket of result.data.draw.entrants) {
+      const participant = memory.state!.participants.find(participant => participant.ticketId === ticket.id)!;
+      expect(ticket).toMatchObject({ realName: participant.realName, nickname: participant.realName });
+      expect(JSON.stringify(ticket)).not.toContain(participant.nickname);
+    }
+    vi.setSystemTime(OPEN + 30_000);
+    const completed = await finish(); expect(completed.status).toBe(200);
+    for (const ticket of completed.data.draw.winners) {
+      const participant = memory.state!.participants.find(participant => participant.ticketId === ticket.id)!;
+      expect(ticket).toMatchObject({ realName: participant.realName, nickname: participant.realName });
+    }
+  });
+
+  it('uses ticket IDs for identity projection and never falls back to a legacy anonymous nickname', async () => {
+    const member = memory.state!.participants[0];
+    const entries = [
+      { id: member.ticketId, nickname: 'FORGED-OLD-NICKNAME', realName: 'FORGED-STORED-NAME', ornament: 'star' as const },
+      { id: 'orphan-legacy-ticket', nickname: 'ORPHAN-PRIVATE-NICKNAME', ornament: 'bell' as const },
+      { id: 'orphan-new-ticket', nickname: 'OBSOLETE-NICKNAME', realName: '보존된실명', ornament: 'heart' as const },
+    ];
+    const legacy = { entrants: entries, winners: [entries[2], entries[0], entries[1]], drawnAt: new Date(OPEN - 10 * 60_000).toISOString() };
+    memory.state!.draw = structuredClone(legacy);
+    const expectedEntries = [
+      { ...entries[0], realName: member.realName, nickname: member.realName },
+      { ...entries[1], realName: '이름 확인 필요', nickname: '이름 확인 필요' },
+      { ...entries[2], realName: '보존된실명', nickname: '보존된실명' },
+    ];
+    const expected = { ...legacy, entrants: expectedEntries, winners: [expectedEntries[2], expectedEntries[0], expectedEntries[1]] };
+    const results = [await request('event'), await request('admin', { cookie: operator() }), await start(), await finish()];
+    for (const result of results) {
+      const actual = result.data.event ? result.data.event.draw : result.data.draw;
+      expect(actual).toEqual(expected);
+      for (const value of ['FORGED-OLD-NICKNAME', 'FORGED-STORED-NAME', 'ORPHAN-PRIVATE-NICKNAME', 'OBSOLETE-NICKNAME']) expect(JSON.stringify(actual)).not.toContain(value);
+    }
+    expect(memory.state!.draw).toEqual(legacy);
+  });
+
+  it('does not publish participant real names through an event before any draw exists', async () => {
+    const event = await request('event'); expect(event.status).toBe(200); expect(event.data.draw).toBeNull();
+    for (const participant of memory.state!.participants) expect(JSON.stringify(event.data)).not.toContain(participant.realName);
   });
 });

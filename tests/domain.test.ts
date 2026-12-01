@@ -261,7 +261,8 @@ describe('one-person-one-ball lucky draw', () => {
     expect(tickets.map(t => t.id)).toEqual(state.participants.slice(0, 3).map(p => p.ticketId));
     expect(tickets.every(t => !state.participants.some(p => p.id === t.id))).toBe(true);
     expect(tickets).toHaveLength(3);
-    expect(tickets.every(t => !('realName' in t) && !('codeHash' in t) && !('body' in t))).toBe(true);
+    expect(tickets.map(t => t.realName)).toEqual(state.participants.slice(0, 3).map(p => p.realName));
+    expect(tickets.every(t => !('codeHash' in t) && !('body' in t) && t.nickname === t.realName)).toBe(true);
   });
 
   it('requires manual release and three eligible people', () => {

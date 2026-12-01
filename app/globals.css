@@ -719,8 +719,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .admin-setting-row { gap: 12px; }
 }
 
+.moderation-list .letter-item > .admin-letter-actions { display: flex; flex: 0 0 auto; align-items: flex-start; gap: 8px; }
+@media (max-width: 760px) {
+  .moderation-list .letter-item > .admin-letter-actions { margin-left: 44px; flex-wrap: wrap; }
+  .moderation-list .letter-item .admin-letter-actions .btn { margin-left: 0; }
+}
+
 /* Drawing replaces the tree page rather than opening a dialog over it. */
 .draw-screen {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: clamp(6px, .7vmin, 12px);
@@ -735,6 +743,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   background: var(--ink-deep);
   color: var(--text);
 }
+.draw-screen-background { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.draw-screen-background img { width: 100%; height: 100%; max-width: none; object-fit: cover; object-position: center; }
+.draw-screen-background::after { position: absolute; inset: 0; background: rgba(3,13,18,.4); content: ''; }
 .draw-screen-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -744,6 +755,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   min-width: 0;
 }
 .draw-screen-header h1 {
+  text-shadow: 0 1px 8px rgba(0,0,0,.75);
   color: var(--text);
   font-family: inherit;
   font-size: clamp(18px, 1.8vmin, 28px);
@@ -761,7 +773,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: transparent;
+  background: rgba(4,18,20,.65);
   color: var(--text-secondary);
   font-size: clamp(12px, 1.2vmin, 16px);
   line-height: 1.5;

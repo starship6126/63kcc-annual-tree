@@ -5,7 +5,6 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowRight, Check, ChevronRight, Gift, Info, LockKeyhole, LogOut, Mail, PenLine, ShieldCheck, Tv, Users } from 'lucide-react';
 import type { EventView, Letter, Ornament, Participant, Person } from '../lib/types';
 import { api } from '../components/api';
-import { demoDraw } from '../components/demo-draw';
 import DrawScreen from '../components/DrawScreen';
 import { photoOrnamentPosition } from '../components/photo-ornament-layout';
 import StageOrnament from '../components/StageOrnament';
@@ -13,7 +12,7 @@ import StageAtmosphere from '../components/StageAtmosphere';
 import './home.css';
 import { Modal, OrnamentIcon, ornamentKinds, ornamentNames } from '../components/ui';
 
-type Panel = 'join' | 'compose' | 'mine' | 'inbox' | 'letter' | 'demo' | 'info' | null;
+type Panel = 'join' | 'compose' | 'mine' | 'inbox' | 'letter' | 'draw' | 'info' | null;
 const phaseText = { upcoming: '편지 작성을 준비하고 있어요', writing: '지금 마음을 남길 수 있어요', closed: '편지 작성이 잠시 닫혀 있어요', revealed: '우리의 편지가 열렸어요', expired: '행사 자료가 삭제됐어요' };
 
 export default function Home() {
@@ -111,7 +110,7 @@ export default function Home() {
     } catch (err) { setNotice(err instanceof Error ? err.message : '나가기를 완료하지 못했어요. 다시 시도해주세요.'); }
   }
   const brand = <><span className="brand-mark"><img src="/kcc-mark.jpg" alt="KCC 본부 마크" width="404" height="440" /></span><span>KCC <span className="brand-year">63대 본부</span></span></>;
-  if (isParticipant && panel === 'demo') return <DrawScreen draw={demoDraw} demo onBack={() => setPanel(null)} />;
+  if (isParticipant && panel === 'draw' && event?.draw) return <DrawScreen draw={event.draw} onBack={() => setPanel(null)} />;
   return <main className={`home-page photo-home ${isParticipant ? 'home-participant' : 'home-entry'}`}>
     {isParticipant ? <a href="#main-content" className="skip-link">본문으로 건너뛰기</a> : null}
     <header className="site-header">
@@ -119,7 +118,7 @@ export default function Home() {
       {isParticipant ? <><nav className="header-nav" aria-label="편지 메뉴">
         <button onClick={() => open('mine')}><Mail size={16} /><span>내 편지</span></button>
         <button onClick={() => open('inbox')}><LockKeyhole size={16} /><span>받은 편지</span></button>
-        <button data-draw-trigger onClick={() => setPanel('demo')} className="draw-nav"><Gift size={16} /><span>럭키드로우</span></button>
+        <button data-draw-trigger onClick={() => setPanel('draw')} className="draw-nav" disabled={!event?.draw} title={!event?.draw ? '운영진이 실제 추첨을 시작하면 볼 수 있어요.' : '실제 럭키드로우 보기'}><Gift size={16} /><span>럭키드로우</span></button>
       </nav>
       <button className="header-join" aria-label={`${event?.me?.nickname} 계정에서 나가기`} onClick={() => { void logout(); }}><span>{event?.me?.nickname}</span><LogOut size={14} /></button></> : null}
     </header>
@@ -175,7 +174,7 @@ function JoinModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (me
     catch (err) { setError(err instanceof Error ? err.message : '참여코드를 확인해주세요.'); }
     finally { setBusy(false); }
   }
-  return <Modal title={register ? '참여 이름 등록' : '트리에 참여하기'} onClose={onClose}><p className="modal-intro">{register ? '전체편지 장식에는 실명 대신 닉네임이 표시돼요. 비밀편지는 익명과 이름 공개 중 선택할 수 있어요. 실명·닉네임·참여코드 사용정보는 운영진이 확인할 수 있어요.' : '운영진에게 받은 개인 참여코드를 입력해주세요. 같은 코드로 다시 들어올 수 있어요.'}</p><form onSubmit={submit} className="form-stack"><label className="field"><span>개인 참여코드</span><input autoFocus autoComplete="off" value={code} onChange={e => { setCode(e.target.value); setRegister(false); }} required maxLength={100} placeholder="참여코드 입력" spellCheck={false} /></label>{register ? <><label className="field"><span>실명</span><input autoFocus value={realName} onChange={e => setRealName(e.target.value)} autoComplete="name" required minLength={2} maxLength={30} placeholder="비밀편지를 받을 이름" /></label><label className="field"><span>익명 닉네임</span><input value={nickname} onChange={e => setNickname(e.target.value)} autoComplete="off" required minLength={2} maxLength={20} placeholder="추첨 때 불릴 나만의 이름" /></label><p className="small-text muted">다른 사람과 같은 닉네임은 사용할 수 없어요.</p></> : null}{error ? <p className="error-text" role="alert">{error}</p> : null}<button className="btn btn-primary full-width" disabled={busy}>{busy ? '확인하고 있어요…' : register ? '함께하기' : '참여코드 확인'}<ArrowRight size={16} /></button><p className="form-footnote"><ShieldCheck size={14} />실명·닉네임·참여코드 사용정보는 운영진이 확인할 수 있어요. 운영진이 작성·열람을 열고 닫고, 행사 종료 후 자료를 직접 삭제해요.</p></form></Modal>;
+  return <Modal title={register ? '참여 이름 등록' : '트리에 참여하기'} onClose={onClose}><p className="modal-intro">{register ? '전체편지 장식에는 닉네임이, 럭키드로우에는 실명이 표시돼요. 비밀편지는 익명과 이름 공개 중 선택할 수 있어요.' : '운영진에게 받은 개인 참여코드를 입력해주세요. 같은 코드로 다시 들어올 수 있어요.'}</p><form onSubmit={submit} className="form-stack"><label className="field"><span>개인 참여코드</span><input autoFocus autoComplete="off" value={code} onChange={e => { setCode(e.target.value); setRegister(false); }} required maxLength={100} placeholder="참여코드 입력" spellCheck={false} /></label>{register ? <><label className="field"><span>실명</span><input autoFocus value={realName} onChange={e => setRealName(e.target.value)} autoComplete="name" required minLength={2} maxLength={30} placeholder="비밀편지를 받을 이름" /></label><label className="field"><span>익명 닉네임</span><input value={nickname} onChange={e => setNickname(e.target.value)} autoComplete="off" required minLength={2} maxLength={20} placeholder="트리에 표시될 닉네임" /></label><p className="small-text muted">다른 사람과 같은 닉네임은 사용할 수 없어요.</p></> : null}{error ? <p className="error-text" role="alert">{error}</p> : null}<button className="btn btn-primary full-width" disabled={busy}>{busy ? '확인하고 있어요…' : register ? '함께하기' : '참여코드 확인'}<ArrowRight size={16} /></button></form></Modal>;
 }
 
 function ComposeModal({ editing, canWrite, onClose, onSuccess }: { editing: Letter | null; canWrite: boolean; onClose: () => void; onSuccess: () => void | Promise<void> }) {
@@ -219,12 +218,9 @@ function ComposeModal({ editing, canWrite, onClose, onSuccess }: { editing: Lett
           <label className={`sender-option ${senderVisibility === 'anonymous' ? 'selected' : ''}`}><input type="radio" name="sender-visibility" value="anonymous" checked={senderVisibility === 'anonymous'} onChange={() => setSenderVisibility('anonymous')} aria-describedby="anonymous-sender-description" /><span><strong>익명 비밀편지</strong><span id="anonymous-sender-description">받는 사람에게 내 이름을 표시하지 않아요.</span></span></label>
           <label className={`sender-option ${senderVisibility === 'named' ? 'selected' : ''}`}><input type="radio" name="sender-visibility" value="named" checked={senderVisibility === 'named'} onChange={() => setSenderVisibility('named')} aria-describedby="named-sender-description" /><span><strong>이름 공개 비밀편지</strong><span id="named-sender-description">지정한 수신자에게 가입할 때 등록한 내 실명을 표시해요.</span></span></label>
         </fieldset>
-        <p className="small-text muted">비밀편지는 작성자와 지정한 수신자의 편지함에서만 읽을 수 있어요. 관리자 화면에는 본문이 표시되지 않아요.</p>
-        <p className="small-text muted">수신자는 운영진이 열람을 열면 편지를 읽을 수 있어요.</p>
       </div> : null}
       <fieldset className="ornament-picker"><legend>마음을 담을 장식</legend><div>{ornamentKinds.map(kind => <button key={kind} type="button" className={ornament === kind ? 'selected' : ''} aria-pressed={ornament === kind} aria-label={ornamentNames[kind]} onClick={() => setOrnament(kind)}><OrnamentIcon kind={kind} />{ornament === kind ? <Check size={12} className="ornament-check" /> : null}</button>)}</div></fieldset>
       <label className="field letter-field"><span className="sr-only">편지 내용</span><textarea placeholder="전하고 싶은 말을 적어주세요" value={body} onChange={e => setBody(e.target.value)} required maxLength={500} rows={6} disabled={!canWrite} /><span className="character-count">{body.length} / 500</span></label>
-      <p className="form-footnote"><LockKeyhole size={13} />{secret ? senderVisibility === 'named' ? '이 비밀편지에는 지정한 수신자에게 내 실명이 표시돼요.' : '이 비밀편지에는 받는 사람에게 내 이름이 표시되지 않아요.' : '전체편지 장식에는 내 닉네임이 표시되고, 실명은 공개되지 않아요.'}</p>
       {error ? <p className="error-text" role="alert">{error}</p> : null}
       <button className="btn btn-primary full-width" disabled={busy || !canWrite || !body.trim() || (secret && !recipient)}>{busy ? '트리에 걸고 있어요…' : editing ? '수정한 편지 저장' : '트리에 편지 걸기'}<ArrowRight size={16} /></button>
     </form>
@@ -267,5 +263,5 @@ function LettersModal({ mode, phase, writingOpen, readingOpen, expiresAt, onClos
 }
 
 function InfoModal({ onClose }: { onClose: () => void }) {
-  return <Modal title="이용 안내" onClose={onClose}><div className="info-list"><div><PenLine size={19} /><p><strong>운영진이 편지함을 열어요</strong><span>운영진에게 받은 코드로 참여하고, 작성이 열려 있을 때 마음을 남기거나 수정해주세요.</span></p></div><div><Mail size={19} /><p><strong>모두에게, 또는 한 사람에게</strong><span>전체편지 장식에는 실명 대신 닉네임이 표시돼요. 비밀편지는 실명으로 수신자를 찾고, 익명으로 보낼지 내 실명을 표시할지 선택해요.</span></p></div><div><LockKeyhole size={19} /><p><strong>비밀편지의 열람 범위</strong><span>비밀편지는 작성자와 지정한 수신자의 편지함에서만 읽을 수 있어요. 관리자 화면에는 본문이 표시되지 않아요. 수신자는 운영진이 열람을 열면 읽을 수 있어요.</span></p></div><div><Gift size={19} /><p><strong>한 사람, 하나의 행운</strong><span>편지를 한 장 이상 제출하면 추첨에 참여해요. 1인 1개의 장식으로 2등 3명을 뽑아요.</span></p></div><div><ShieldCheck size={19} /><p><strong>참여정보와 자료 관리</strong><span>실명·닉네임·참여코드 사용정보는 운영진이 확인할 수 있어요. 운영진이 작성·열람을 열고 닫고, 행사 종료 후 자료를 직접 삭제해요. 부적절한 편지는 현장 운영진에게 알려주세요.</span></p></div></div><button className="btn btn-primary full-width" onClick={onClose}>알겠어요<Check size={16} /></button></Modal>;
+  return <Modal title="이용 안내" onClose={onClose}><div className="info-list"><div><PenLine size={19} /><p><strong>운영진이 편지함을 열어요</strong><span>운영진에게 받은 코드로 참여하고, 작성이 열려 있을 때 마음을 남기거나 수정해주세요.</span></p></div><div><Mail size={19} /><p><strong>모두에게, 또는 한 사람에게</strong><span>전체편지 장식에는 실명 대신 닉네임이 표시돼요. 비밀편지는 실명으로 수신자를 찾고, 익명으로 보낼지 내 실명을 표시할지 선택해요.</span></p></div><div><Gift size={19} /><p><strong>한 사람, 하나의 행운</strong><span>편지를 한 장 이상 제출하면 실명으로 추첨에 참여해요. 1인 1개의 장식으로 2등 3명을 뽑아요.</span></p></div><div><ShieldCheck size={19} /><p><strong>참여정보와 자료 관리</strong><span>실명·닉네임·참여코드 사용정보는 운영진이 관리해요. 작성·열람을 직접 열고 닫고, 행사 종료 후 자료를 삭제해요.</span></p></div></div><button className="btn btn-primary full-width" onClick={onClose}>알겠어요<Check size={16} /></button></Modal>;
 }
