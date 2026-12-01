@@ -236,7 +236,7 @@ export function listLetters(state: State, memberId: string, mode: string, now = 
 export function eligibleTickets(state: State): Ticket[] {
   const firstLetter = new Map<string, StoredLetter>();
   for (const l of state.letters) if (!l.hidden && !firstLetter.has(l.authorId)) firstLetter.set(l.authorId, l);
-  return state.participants.map(p => ({ id: p.ticketId, realName: p.realName, nickname: p.realName, ornament: firstLetter.get(p.id)?.ornament ?? 'bauble' }));
+  return state.participants.filter(p => firstLetter.has(p.id)).map(p => ({ id: p.ticketId, realName: p.realName, nickname: p.realName, ornament: firstLetter.get(p.id)!.ornament }));
 }
 /** Resolve saved tickets without changing their IDs, race order, or persisted result. */
 export function safeDraw(state: State, draw: Draw): Draw {
@@ -268,7 +268,7 @@ export function drawWinners(state: State, now = Date.now()): Draw {
   assertAlive(state, now);
   if (state.draw) return isDrawDue(state, now) ? finishDraw(state, now) : state.draw;
   const entrants = eligibleTickets(state);
-  if (entrants.length < 3) throw new AppError(400, '입장한 참여자가 3명 이상이어야 추첨할 수 있어요.');
+  if (entrants.length < 3) throw new AppError(400, '편지를 쓴 참여자가 3명 이상이어야 추첨할 수 있어요.');
   state.draw = { entrants, winners: [], drawnAt: new Date(now).toISOString(), seed: randomBytes(16).toString('hex'), engineVersion: 1, status: 'running' };
   return state.draw;
 }
@@ -301,7 +301,7 @@ export function eventView(state: State, memberId: string | null, isAdmin: boolea
   const slots = alive ? treeSlots(state).slots : new Map<StoredLetter, number>();
   return { phase: currentPhase, writingOpen: isWritingOpen(state), readingOpen: isReadingOpen(state), opensAt: OPENS_AT, closesAt: CLOSES_AT, revealedAt: state.revealedAt,
     expiresAt: null, inboxCount, passwordSetupRequired: Boolean(currentMember && !currentMember.passwordHash),
-    stats: { letters: letters.length, participants: alive ? state.participants.length : 0, eligible: alive ? state.participants.length : 0 },
+    stats: { letters: letters.length, participants: alive ? state.participants.length : 0, eligible: alive ? eligibleTickets(state).length : 0 },
     ornaments: letters.map(l => {
       // Public ornaments show registered nicknames. Private letters never enter
       // this projection, regardless of who is viewing the tree.

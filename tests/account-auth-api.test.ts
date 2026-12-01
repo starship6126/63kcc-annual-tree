@@ -71,7 +71,7 @@ describe('explicit nickname and password registration', () => {
     expect(response.headers.get('set-cookie')).toContain('Max-Age=2592000');
     expect(readSession(cookie.slice('kcc_member='.length), 'member')).toBe(member.sessionToken);
     const event = await request('event', { cookie });
-    expect(event.data.me.id).toBe(member.id); expect(event.data.passwordSetupRequired).toBe(false); expect(event.data.stats.eligible).toBe(1);
+    expect(event.data.me.id).toBe(member.id); expect(event.data.passwordSetupRequired).toBe(false); expect(event.data.stats.eligible).toBe(0);
     for (const secret of [member.passwordHash!, member.sessionToken!, 'passwordHash', 'sessionToken']) expect(JSON.stringify(event.data)).not.toContain(secret);
     const staleId = await request('event', { cookie: memberCookie(member.id) }); expect(staleId.data.me).toBeNull();
   });
@@ -255,6 +255,7 @@ describe('organizer participant data, CSV and password reset', () => {
     memory.state = fixture(3); const target = memory.state.participants[0]; const legacyCookie = memberCookie(target.id);
     const setup = await request('auth/password', { method: 'POST', cookie: legacyCookie, input: { password: 'old', passwordConfirm: 'old' } }); const oldCookie = cookieFrom(setup);
     const letter = saveLetter(memory.state!, target.id, { body: '기존장식본문', ornament: 'star' });
+    for (const participant of memory.state!.participants.slice(1)) saveLetter(memory.state!, participant.id, { body: '추첨참여편지', ornament: 'bauble' });
     reveal(memory.state!, OPEN); drawWinners(memory.state!, OPEN);
     const before = structuredClone(memory.state!); const path = `admin/participants/${target.ticketId}/password`;
     const reset = await request(path, { method: 'POST', cookie: admin(), input: { confirm: target.ticketId, password: 'new', passwordConfirm: 'new' } });

@@ -192,7 +192,7 @@ export default function StagePage() {
   }
   function enoughParticipants(view: EventView) {
     if (view.stats.eligible >= 3) return true;
-    setDrawError(`추첨에는 등록된 참여자가 3명 이상 필요해요. 현재 ${view.stats.eligible}명이 참여할 수 있어요.`);
+    setDrawError(`추첨에는 편지를 남긴 참여자가 3명 이상 필요해요. 현재 ${view.stats.eligible}명이 참여할 수 있어요.`);
     return false;
   }
   async function createOfficialDraw(request: number, generation: number) {
@@ -389,7 +389,7 @@ export default function StagePage() {
 
     {drawError || error || lettersError ? <p className="error-text stage-error" role="alert">{drawError || error || lettersError}</p> : null}
     {adminLoginOpen && !drawView ? <Modal title="운영자 인증" className="stage-admin-auth" dismissible={!busy} onClose={closeAdminLogin}>
-      <p className="modal-intro">운영자 키를 확인한 뒤 실제 등록 계정으로 추첨을 시작해요.</p>
+      <p className="modal-intro">운영자 키를 확인한 뒤 편지를 남긴 참여자를 대상으로 실제 추첨을 시작해요.</p>
       <form className="form-stack" onSubmit={loginAndStartDraw}>
         <label className="field"><span>운영자 키</span><input name="key" type="password" autoComplete="current-password" autoFocus required value={adminKey} onChange={change => setAdminKey(change.target.value)} disabled={busy} /></label>
         {adminLoginError ? <p className="error-text" role="alert">{adminLoginError}</p> : null}

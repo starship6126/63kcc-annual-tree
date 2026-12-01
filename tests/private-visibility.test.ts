@@ -57,7 +57,7 @@ describe('private letters stay off the public tree and retain personal mailbox a
     for (const memberId of [null, ...state.participants.map(member => member.id), 'deleted-member']) for (const isAdmin of [false, true]) {
       const view = eventView(state, memberId, isAdmin, OPEN);
       expect(view.ornaments).toEqual([{ id: letters.publicLetter.id, ornament: 'star', slot: 0, nickname: '별명0' }]);
-      expect(view.stats).toEqual({ letters: 1, participants: 5, eligible: 5 });
+      expect(view.stats).toEqual({ letters: 1, participants: 5, eligible: 4 });
       for (const letter of letters.privateLetters) expect(JSON.stringify(view.ornaments)).not.toContain(letter.id);
     }
   });
@@ -148,15 +148,15 @@ describe('private letters stay off the public tree and retain personal mailbox a
     expect((await request(`admin/letters/${letters.named.id}`, { cookie: privateOperator() })).data.letter).toMatchObject({ body: letters.named.body, hidden: true, recipientId: 'private' });
     expect((await request('event', { cookie: attendee(3) })).data).toMatchObject({ inboxCount: 2, stats: { letters: 1 } });
     expect((await request(`admin/letters/${letters.publicLetter.id}`, { method: 'PATCH', cookie: operator(), input: { hidden: true } })).status).toBe(200);
-    expect((await request('event')).data).toMatchObject({ ornaments: [], stats: { letters: 0, eligible: 5 } });
+    expect((await request('event')).data).toMatchObject({ ornaments: [], stats: { letters: 0, eligible: 3 } });
   });
 
   it('keeps private-only authors eligible for exactly one draw ball without putting their letters on the tree', () => {
     const state = memory.state!;
     for (let author = 0; author < 3; author++) { write(state, author, 4); write(state, author, 4); }
-    expect(eventView(state, null, false, OPEN)).toMatchObject({ ornaments: [], stats: { letters: 0, eligible: 5 } });
+    expect(eventView(state, null, false, OPEN)).toMatchObject({ ornaments: [], stats: { letters: 0, eligible: 3 } });
     reveal(state, OPEN); const draw = drawWinners(state, OPEN);
-    expect(draw.entrants).toHaveLength(5); expect(new Set(draw.entrants.map(ticket => ticket.id)).size).toBe(5);
-    expect(draw.entrants.filter(ticket => ticket.ornament === 'bauble')).toHaveLength(2);
+    expect(draw.entrants).toHaveLength(3); expect(new Set(draw.entrants.map(ticket => ticket.id)).size).toBe(3);
+    expect(draw.entrants.map(ticket => ticket.id)).toEqual(state.participants.slice(0, 3).map(member => member.ticketId));
   });
 });

@@ -102,13 +102,14 @@ describe('operator public prereading and managed letter deletion', () => {
     expect((await remove(letter.id)).status).toBe(410); expect(memory.state).toEqual(before); expect(memory.writes).toBe(0);
   });
 
-  it.each(['running', 'complete', 'legacy'] as const)('preserves the full saved %s draw and all registered eligibility after deletion', async mode => {
-    const state = memory.state!; const letter = write(state); reveal(state, OPEN); const running = drawWinners(state, OPEN);
+  it.each(['running', 'complete', 'legacy'] as const)('preserves the full saved %s draw while removing a former writer from live eligibility after deletion', async mode => {
+    const state = memory.state!; const letter = write(state); write(state, 1); write(state, 2);
+    reveal(state, OPEN); const running = drawWinners(state, OPEN);
     state.draw = mode === 'running' ? running : mode === 'complete' ? { ...running, status: 'complete', winners: running.entrants.slice(0, 3), completedAt: new Date(OPEN + 30_000).toISOString() } : { entrants: running.entrants, winners: running.entrants.slice(0, 3), drawnAt: running.drawnAt };
     const before = structuredClone(state.draw); const tickets = structuredClone(eligibleTickets(state));
     expect((await remove(letter.id)).status).toBe(200); expect(memory.state!.draw).toEqual(before);
-    expect(eligibleTickets(memory.state!).map(ticket => ticket.id)).toEqual(tickets.map(ticket => ticket.id));
-    expect((await request('event')).data.draw).toEqual(before);
+    expect(eligibleTickets(memory.state!).map(ticket => ticket.id)).toEqual(tickets.slice(1).map(ticket => ticket.id));
+    const event = await request('event'); expect(event.data.stats.eligible).toBe(2); expect(event.data.draw).toEqual(before);
   });
 
   it.each([true, false])('does not resurrect a deleted letter when racing an author edit, deleteFirst=%s', async deleteFirst => {
