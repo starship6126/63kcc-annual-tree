@@ -13,6 +13,7 @@ import { demoDraw } from '../../components/demo-draw';
 type AdminEvent = EventView & { writingOpen: boolean; readingOpen: boolean };
 interface CodeRecord { id: string; code: string | null; used: boolean; realName: string | null; nickname: string | null; createdAt: string | null; legacy: boolean }
 interface AdminParticipant { id: string; nickname: string; realName: string }
+interface LetterDeleteTarget { id: string; isPrivate: boolean; excerpt: string; context: string }
 interface AdminView {
   event: AdminEvent;
   letters: Letter[];
@@ -46,6 +47,12 @@ export default function AdminPage() {
   const [privateLoading, setPrivateLoading] = useState(false);
   const [privateError, setPrivateError] = useState('');
   const [privateExpiresAt, setPrivateExpiresAt] = useState<number | null>(null);
+  const [letterToDelete, setLetterToDelete] = useState<LetterDeleteTarget | null>(null);
+  const [letterDeleteLoading, setLetterDeleteLoading] = useState(false);
+  const [letterDeleteError, setLetterDeleteError] = useState('');
+  const letterDeleteRef = useRef<LetterDeleteTarget | null>(null);
+  const letterDeleteRequest = useRef(0);
+  const letterMutationPending = useRef(false);
   const privateActiveRef = useRef(false);
   const privateOpenRef = useRef(false);
   const privateLettersRef = useRef<Letter[]>([]);
@@ -73,13 +80,18 @@ export default function AdminPage() {
     setPreviewId(null); setPreviewLetter(null); setPreviewLoading(false); setPreviewError('');
   }, []);
 
+  const closeLetterDelete = useCallback(() => {
+    letterDeleteRequest.current += 1; letterDeleteRef.current = null;
+    setLetterToDelete(null); setLetterDeleteLoading(false); setLetterDeleteError('');
+  }, []);
+
   const clearPrivateLocal = useCallback(() => {
     privateEpoch.current += 1; privateActiveRef.current = false; privateOpenRef.current = false;
     privateLettersRef.current = []; privateExpiresRef.current = null;
     setPrivateLetters([]); setPrivateOpen(false); setPinOpen(false); setPrivatePin('');
     setPinError(''); setPrivateError(''); setPrivateUnlocking(false); setPrivateLoading(false); setPrivateExpiresAt(null);
-    closePreview();
-  }, [closePreview]);
+    closePreview(); closeLetterDelete();
+  }, [closePreview, closeLetterDelete]);
   const lockPrivate = useCallback(async () => {
     const wasActive = privateActiveRef.current;
     clearPrivateLocal();
@@ -131,11 +143,12 @@ export default function AdminPage() {
       const letters = result.letters.filter(letter => Boolean(letter.recipientId)).map(letter => ({ ...letter, body: '' }));
       privateLettersRef.current = letters; setPrivateLetters(letters); setPrivateError('');
       if (previewRef.current && !letters.some(letter => letter.id === previewRef.current?.id)) closePreview();
+      if (letterDeleteRef.current?.isPrivate && !letters.some(letter => letter.id === letterDeleteRef.current?.id)) closeLetterDelete();
     } catch (err) {
       if (epoch !== privateEpoch.current || currentGeneration !== generation.current || !privateOpenRef.current || request < privateAppliedSequence.current) return;
       if (!handlePrivateError(err)) setPrivateError(err instanceof Error ? err.message : '비밀편지 목록을 불러오지 못했어요.');
     } finally { if (epoch === privateEpoch.current && request >= privateAppliedSequence.current) setPrivateLoading(false); }
-  }, [closePreview, handlePrivateError, lockPrivate]);
+  }, [closePreview, closeLetterDelete, handlePrivateError, lockPrivate]);
 
   const load = useCallback(async (reportError = false) => {
     const currentGeneration = generation.current;
@@ -145,6 +158,8 @@ export default function AdminPage() {
       if (currentGeneration !== generation.current || request < appliedSequence.current) return;
       appliedSequence.current = request;
       if (next.event.phase === 'expired') void lockPrivate();
+      const activeLetterDelete = letterDeleteRef.current;
+      if (activeLetterDelete && !activeLetterDelete.isPrivate && !next.letters.some(letter => letter.id === activeLetterDelete.id)) closeLetterDelete();
       const activeParticipantDelete = participantDeleteRef.current;
       if (next.event.phase === 'expired' || (activeParticipantDelete && !next.participants.some(person => person.id === activeParticipantDelete.id))) closeParticipantDelete();
       const sanitized: AdminView = next.event.phase === 'expired'
@@ -156,7 +171,7 @@ export default function AdminPage() {
       if (clearOnAuthError(err)) return;
       if (viewRef.current || reportError) setError(err instanceof Error ? err.message : '운영 정보를 불러오지 못했어요.');
     } finally { setInitial(false); }
-  }, [clearOnAuthError, lockPrivate, closeParticipantDelete]);
+  }, [clearOnAuthError, lockPrivate, closeParticipantDelete, closeLetterDelete]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     if (!view) return;
@@ -187,6 +202,7 @@ export default function AdminPage() {
     if (!privateActiveRef.current) return;
     privateEpoch.current += 1; privateActiveRef.current = false; privateOpenRef.current = false;
     privateLettersRef.current = []; previewRequest.current += 1; previewRef.current = null;
+    letterDeleteRequest.current += 1; letterDeleteRef.current = null;
     void fetch('/api/admin/private/unlock', { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {});
   }, []);
 
@@ -350,6 +366,64 @@ export default function AdminPage() {
       if (epoch === privateEpoch.current && request === previewRequest.current && previewRef.current?.id === id) setPreviewLoading(false);
     }
   }
+  async function prepareLetterDeletion(letter: Letter) {
+    if (busy || !viewRef.current || viewRef.current.event.phase === 'expired') return;
+    const isPrivate = Boolean(letter.recipientId);
+    if (isPrivate && (!privateOpenRef.current || (privateExpiresRef.current !== null && Date.now() >= privateExpiresRef.current))) { void lockPrivate(); return; }
+    const request = ++letterDeleteRequest.current;
+    const epoch = privateEpoch.current;
+    const currentGeneration = generation.current;
+    const sourceBody = isPrivate && previewLetter?.id === letter.id ? previewLetter.body : letter.body;
+    const target: LetterDeleteTarget = { id: letter.id, isPrivate, excerpt: sourceBody.slice(0, 100) + (sourceBody.length > 100 ? '…' : ''), context: isPrivate ? privateLetterRoute(letter) : '' };
+    letterDeleteRef.current = target; setLetterToDelete(target); setLetterDeleteError('');
+    setLetterDeleteLoading(isPrivate && !sourceBody);
+    if (!isPrivate || sourceBody) return;
+    try {
+      const result = await api<{ letter: Letter }>(`/api/admin/letters/${encodeURIComponent(letter.id)}`);
+      if (request !== letterDeleteRequest.current || letterDeleteRef.current?.id !== letter.id || epoch !== privateEpoch.current || !privateOpenRef.current || currentGeneration !== generation.current) return;
+      if (privateExpiresRef.current !== null && Date.now() >= privateExpiresRef.current) { void lockPrivate(); return; }
+      if (result.letter.id !== letter.id) { setLetterDeleteError('요청한 편지 정보를 확인하지 못했어요.'); return; }
+      const body = result.letter.body;
+      const loaded = { ...target, excerpt: body.slice(0, 100) + (body.length > 100 ? '…' : '') };
+      letterDeleteRef.current = loaded; setLetterToDelete(loaded);
+    } catch (err) {
+      if (request !== letterDeleteRequest.current || letterDeleteRef.current?.id !== letter.id || epoch !== privateEpoch.current || currentGeneration !== generation.current) return;
+      if (!handlePrivateError(err)) setLetterDeleteError(err instanceof Error ? err.message : '삭제할 편지를 확인하지 못했어요.');
+    } finally { if (request === letterDeleteRequest.current && letterDeleteRef.current?.id === letter.id) setLetterDeleteLoading(false); }
+  }
+  async function removeLetter() {
+    const target = letterDeleteRef.current;
+    if (!target || busy || letterMutationPending.current || letterDeleteLoading || letterDeleteError || !viewRef.current || viewRef.current.event.phase === 'expired') return;
+    if (target.isPrivate && !privateOpenRef.current) return;
+    const request = ++letterDeleteRequest.current;
+    const epoch = privateEpoch.current;
+    const currentGeneration = generation.current;
+    const operation = `letter:${target.id}`;
+    letterMutationPending.current = true;
+    setBusy(operation); setError(''); setLetterDeleteError(''); setNotice('');
+    try {
+      await api(`/api/admin/letters/${encodeURIComponent(target.id)}`, { method: 'DELETE', body: JSON.stringify({ confirm: target.id }) });
+      if (currentGeneration !== generation.current || !viewRef.current) return;
+      generation.current += 1;
+      const mutationGeneration = generation.current;
+      const stillSelected = request === letterDeleteRequest.current && letterDeleteRef.current?.id === target.id;
+      if (stillSelected) closeLetterDelete();
+      if (previewRef.current?.id === target.id) closePreview();
+      const next = { ...viewRef.current, letters: viewRef.current.letters.filter(letter => letter.id !== target.id) };
+      viewRef.current = next; setView(next);
+      if (target.isPrivate && epoch === privateEpoch.current && privateOpenRef.current) {
+        const letters = privateLettersRef.current.filter(letter => letter.id !== target.id);
+        privateLettersRef.current = letters; setPrivateLetters(letters);
+      }
+      await load(true);
+      if (target.isPrivate && epoch === privateEpoch.current && privateOpenRef.current) await loadPrivateLetters();
+      if (stillSelected && mutationGeneration === generation.current && viewRef.current) setNotice('편지를 삭제했어요. 저장된 추첨 기록은 유지돼요.');
+    } catch (err) {
+      if (currentGeneration !== generation.current || (target.isPrivate && epoch !== privateEpoch.current)) return;
+      if (target.isPrivate ? handlePrivateError(err) : clearOnAuthError(err)) return;
+      if (request === letterDeleteRequest.current && letterDeleteRef.current?.id === target.id) setLetterDeleteError(err instanceof Error ? err.message : '편지를 삭제하지 못했어요.');
+    } finally { letterMutationPending.current = false; setBusy(value => value === operation ? '' : value); }
+  }
   async function hide(letter: Letter) {
     const epoch = privateEpoch.current;
     const currentGeneration = generation.current;
@@ -387,14 +461,15 @@ export default function AdminPage() {
     <div className="admin-grid">
       <section className="glass-panel admin-card"><Ticket className="gold-icon" /><h2>참여코드 준비</h2><p className="quiet-copy">영문·숫자 5자리 코드를 등록해 한 사람에게 하나씩 전달해주세요. 등록한 코드는 새로고침 후에도 다시 확인할 수 있어요.</p><dl className="admin-code-stats" aria-label="참여코드 현황"><div><dt>전체</dt><dd>{view.codeStats.total}<span>개</span></dd></div><div><dt>사용 중</dt><dd>{view.codeStats.claimed}<span>개</span></dd></div><div><dt>미사용</dt><dd>{view.codeStats.available}<span>개</span></dd></div></dl><label className="small-copy" htmlFor="code-count">새로 등록할 개수</label><div className="admin-actions"><input className="field count-field" id="code-count" type="number" min={1} max={100} value={count} onChange={event => setCount(Number(event.target.value))} /><button className="btn btn-primary" disabled={Boolean(busy) || ended || count < 1 || count > 100 || !Number.isInteger(count)} onClick={() => void issueCodes()}>{busy === 'codes' ? '등록 중…' : '랜덤 코드 등록'}</button></div><p className="small-copy">실명과 닉네임은 첫 입장 때 등록해요. 코드는 재입장에도 사용하니 개인별로 보관해주세요.</p></section>
       <section className="glass-panel admin-card"><LockKeyhole className="gold-icon" /><h2>작성·열람 수동 운영</h2><p className="quiet-copy">시간에 관계없이 직접 열고 닫을 수 있어요. 열람을 열면 작성을 마감하고, 전체편지와 수신자별 비밀편지가 열려요.</p><div className="admin-setting-row"><div><strong>편지 작성</strong><span>{event.writingOpen ? '열림' : '닫힘'}</span></div><button className="btn btn-subtle" disabled={Boolean(busy) || ended} onClick={() => void settings('writingOpen', !event.writingOpen)}><PenLine />{event.writingOpen ? '작성 닫기' : '작성 열기'}</button></div><div className="admin-setting-row"><div><strong>편지 열람</strong><span>{event.readingOpen ? '열림' : '닫힘'}</span></div><button className="btn btn-primary" disabled={Boolean(busy) || ended} onClick={() => { if (event.readingOpen) void settings('readingOpen', false); else setConfirmReading(true); }}><Eye />{event.readingOpen ? '열람 닫기' : '열람 열기'}</button></div><p className="small-copy">자료는 직접 삭제하기 전까지 보관돼요.</p></section>
-      <section className="glass-panel admin-card"><Trophy className="gold-icon" /><h2>럭키드로우</h2><p className="quiet-copy">입장한 참여자마다 장식 하나가 참여해요. 결승선을 먼저 통과한 세 명이 2등에 당첨돼요.</p><button type="button" data-draw-trigger className="btn btn-subtle" disabled={Boolean(busy)} onClick={() => { void lockPrivate(); setDemoOpen(true); }}>가상 추첨 체험</button>{event.draw && !ended ? <><div className="winner-names">{event.draw.winners.map(winner => <span key={winner.id}>{drawTicketName(winner)}</span>)}</div>{event.draw.status === 'running' ? <p className="small-copy" role="status">공들이 결승선으로 내려가고 있어요.</p> : null}<Link href="/stage?draw=1" className="btn btn-primary" target="_blank">{event.draw.status === 'running' ? '추첨 화면 보기' : event.draw.seed ? '추첨 다시 보기' : '저장 결과 보기'}<ArrowUpRight /></Link></> : <button className="btn btn-primary" disabled={Boolean(busy) || ended || !event.readingOpen || event.writingOpen || event.stats.eligible < 3} onClick={() => void draw()}>{busy === 'draw' ? '추첨 중…' : '2등 당첨자 3명 뽑기'}<Trophy /></button>}<p className="small-copy">작성을 닫고 열람을 연 뒤 시작할 수 있어요. 공의 실제 도착 순서로 결과를 저장하며, 다시 봐도 같은 경기예요.</p></section>
+      <section className="glass-panel admin-card"><Trophy className="gold-icon" /><h2>럭키드로우</h2><p className="quiet-copy">입장한 참여자마다 장식 하나가 참여해요. 결승선을 먼저 통과한 세 명이 2등에 당첨돼요.</p><button type="button" data-draw-trigger className="btn btn-subtle" disabled={Boolean(busy)} onClick={() => { void lockPrivate(); setDemoOpen(true); }}>가상 추첨 체험</button>{event.draw && !ended ? <><div className="winner-names">{event.draw.winners.map(winner => <span key={winner.id}>{drawTicketName(winner)}</span>)}</div>{event.draw.status === 'running' ? <p className="small-copy" role="status">공들이 결승선으로 내려가고 있어요.</p> : null}<Link href="/stage?draw=1" className="btn btn-primary" target="_blank">{event.draw.status === 'running' ? '추첨 화면 보기' : event.draw.seed ? '추첨 다시 보기' : '저장 결과 보기'}<ArrowUpRight /></Link></> : <button className="btn btn-primary" disabled={Boolean(busy) || ended || !event.readingOpen || event.writingOpen || event.stats.eligible < 3} onClick={() => void draw()}>{busy === 'draw' ? '추첨 중…' : '2등 당첨자 3명 뽑기'}<Trophy /></button>}<p className="small-copy">3명 이상 입장하고, 작성을 닫고 열람을 연 뒤 시작할 수 있어요. 공의 실제 도착 순서로 결과를 저장하며, 다시 봐도 같은 경기예요.</p></section>
       <section className="glass-panel admin-card"><h2>참여자 정보</h2><p className="quiet-copy">등록한 실명과 익명 닉네임을 함께 확인할 수 있어요.</p>{view.participants.length ? <div className="admin-table-scroll"><table className="admin-data-table"><thead><tr><th scope="col">실명</th><th scope="col">닉네임</th><th scope="col">관리</th></tr></thead><tbody>{view.participants.map(person => <tr key={person.id}><td>{person.realName}</td><td>{person.nickname}</td><td><button type="button" className="btn btn-danger" disabled={Boolean(busy) || ended} onClick={() => confirmParticipantDeletion(person)} aria-label={`${person.realName} 사용자 삭제`}><Trash2 />삭제</button></td></tr>)}</tbody></table></div> : <p className="small-copy">등록된 참여자가 없어요.</p>}</section>
     </div>
     <section className="glass-panel admin-card admin-inventory"><div className="admin-section-heading"><div><h2>전체 참여코드 목록</h2><p className="quiet-copy">사용 중인 코드와 미사용 코드를 모두 보여줘요. 사용 중인 코드는 일괄 삭제에서 보호돼요.</p></div><div className="admin-actions"><button className="btn btn-subtle" disabled={Boolean(busy) || !inventory.length} onClick={() => void downloadCodes()}><Download />CSV로 내보내기</button><button className="btn btn-subtle" disabled={Boolean(busy) || ended || !view.codeStats.available} onClick={() => setConfirmUnused(true)}><Trash2 />미사용 코드 모두 삭제</button></div></div>{inventory.length ? <div className="admin-table-scroll"><table className="admin-data-table admin-code-table"><thead><tr><th scope="col">참여코드</th><th scope="col">상태</th><th scope="col">사용자</th><th scope="col">등록 시각</th></tr></thead><tbody>{inventory.map(record => <tr key={record.id}><td>{record.code ? <code className="admin-plain-code">{record.code}</code> : <span className="small-copy">이전 코드 · 원문 없음</span>}</td><td><span className={`admin-code-status ${record.used ? 'code-used' : ''}`}>{record.used ? '사용 중' : '미사용'}</span></td><td>{record.used ? <><span>{record.realName ?? '실명 정보 없음'}</span><span className="admin-owner-nickname">{record.nickname ?? '닉네임 정보 없음'}</span></> : <span className="small-copy">아직 입장하지 않았어요</span>}</td><td className="small-copy">{record.createdAt ? new Date(record.createdAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '이전 등록분'}</td></tr>)}</tbody></table></div> : <p className="quiet-copy empty-copy">등록된 참여코드가 없어요.</p>}</section>
-    <section className="glass-panel admin-card moderation-card"><h2>전체편지 관리</h2><p className="quiet-copy">전체편지 내용을 확인하고 필요한 편지를 숨길 수 있어요.</p>{view.letters.length ? <div className="moderation-list">{view.letters.map(letter => <article className={`letter-item ${letter.hidden ? 'is-hidden' : ''}`} key={letter.id}><OrnamentIcon kind={letter.ornament} /><div><span className="small-copy">전체편지 · {new Date(letter.createdAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' })}</span><p>{letter.body || '전체편지를 공개하면 내용을 확인할 수 있어요.'}</p><code className="small-copy">{letter.id}</code></div><div className="admin-letter-actions"><button className="btn btn-subtle" disabled={Boolean(busy) || ended} onClick={() => void hide(letter)}>{letter.hidden ? <Eye /> : <EyeOff />}{letter.hidden ? '다시 표시' : '숨기기'}</button></div></article>)}</div> : <p className="quiet-copy empty-copy">보관된 전체편지가 없어요.</p>}<button type="button" className="admin-private-lock" aria-label="비밀편지 관리" title="비밀편지 관리" disabled={Boolean(busy) || ended || privateUnlocking} onClick={openPrivatePin}><LockKeyhole size={15} /></button></section>
+    <section className="glass-panel admin-card moderation-card"><h2>전체편지 관리</h2><p className="quiet-copy">전체편지 내용을 확인하고 필요한 편지를 숨길 수 있어요.</p>{view.letters.length ? <div className="moderation-list">{view.letters.map(letter => <article className={`letter-item ${letter.hidden ? 'is-hidden' : ''}`} key={letter.id}><OrnamentIcon kind={letter.ornament} /><div><span className="small-copy">전체편지 · {new Date(letter.createdAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' })}</span><p>{letter.body}</p><code className="small-copy">{letter.id}</code></div><div className="admin-letter-actions"><button className="btn btn-subtle" disabled={Boolean(busy) || ended} onClick={() => void hide(letter)}>{letter.hidden ? <Eye /> : <EyeOff />}{letter.hidden ? '다시 표시' : '숨기기'}</button><button type="button" className="btn btn-danger" aria-label="전체편지 삭제" disabled={Boolean(busy) || ended} onClick={() => void prepareLetterDeletion(letter)}><Trash2 />편지 삭제</button></div></article>)}</div> : <p className="quiet-copy empty-copy">보관된 전체편지가 없어요.</p>}<button type="button" className="admin-private-lock" aria-label="비밀편지 관리" title="비밀편지 관리" disabled={Boolean(busy) || ended || privateUnlocking} onClick={openPrivatePin}><LockKeyhole size={15} /></button></section>
     <section className="glass-panel admin-card admin-delete-section"><div><h2>전체 자료 삭제</h2><p className="quiet-copy">행사 운영이 끝나면 직접 삭제할 수 있어요. 이 작업은 사용 중인 코드를 포함해 참여자 정보·모든 편지·추첨 결과를 함께 삭제해요.</p></div><button className="btn btn-danger" disabled={Boolean(busy) || ended} onClick={() => { setDeletePhrase(''); setConfirmAll(true); }}><Trash2 />전체 자료 삭제</button></section>
     <p className="small-copy admin-footnote">작성과 열람은 직접 열고 닫고, 공개 후 3일이 지나면 자료를 삭제해주세요.</p>
   </div>
+  {letterToDelete && !letterToDelete.isPrivate ? <Modal title="전체편지를 삭제할까요?" onClose={closeLetterDelete}><LetterDeleteConfirmation target={letterToDelete} loading={letterDeleteLoading} error={letterDeleteError} pending={busy === `letter:${letterToDelete.id}`} disabled={Boolean(busy)} onCancel={closeLetterDelete} onDelete={() => void removeLetter()} /></Modal> : null}
   {participantToDelete ? <Modal title="이 사용자를 삭제할까요?" onClose={closeParticipantDelete}>
     <p className="quiet-copy"><strong>{participantToDelete.realName}</strong><br />닉네임: {participantToDelete.nickname}</p>
     <p className="quiet-copy">이 사용자가 작성한 편지와 받은 편지, 개인 참여코드가 함께 삭제돼요. 완료된 추첨 기록은 유지되며, 삭제한 자료는 되돌릴 수 없어요.</p>
@@ -406,22 +481,33 @@ export default function AdminPage() {
   {pinOpen ? <Modal title="비밀편지 관리 잠금 해제" onClose={() => { void lockPrivate(); }}>
     <form className="form-stack" onSubmit={unlockPrivate}><label className="field"><span>관리 PIN</span><input type="password" inputMode="numeric" autoComplete="off" autoFocus maxLength={4} pattern="[0-9]{4}" required value={privatePin} onChange={event => { setPrivatePin(event.target.value); setPinError(''); }} placeholder="PIN 4자리" /></label>{pinError ? <p className="error-text" role="alert">{pinError}</p> : null}<button className="btn btn-primary" disabled={privateUnlocking}>{privateUnlocking ? '확인 중…' : '잠금 해제'}</button></form>
   </Modal> : null}
-  {privateOpen ? <Modal title={previewId ? '비밀편지 내용' : '비밀편지 관리'} onClose={() => { void lockPrivate(); }} wide className="admin-private-modal">
-    {previewId ? <>
+  {privateOpen ? <Modal title={letterToDelete?.isPrivate ? '비밀편지를 삭제할까요?' : previewId ? '비밀편지 내용' : '비밀편지 관리'} onClose={() => { void lockPrivate(); }} wide className="admin-private-modal">
+    {letterToDelete?.isPrivate ? <LetterDeleteConfirmation target={letterToDelete} loading={letterDeleteLoading} error={letterDeleteError} pending={busy === `letter:${letterToDelete.id}`} disabled={Boolean(busy)} onCancel={closeLetterDelete} onDelete={() => void removeLetter()} /> : previewId ? <>
       <button type="button" className="btn btn-subtle" onClick={closePreview}><ArrowLeft />목록으로</button>
       {previewContext ? <p className="modal-intro admin-private-route">{privateLetterRoute(previewContext)}</p> : null}
       {previewLoading ? <p className="loading-note" role="status">편지 내용을 불러오고 있어요.</p> : null}
       {previewError ? <p className="error-text" role="alert">{previewError}</p> : null}
-      {previewLetter ? <div className="letter-paper"><OrnamentIcon kind={previewLetter.ornament} /><span className="letter-to">{new Date(previewLetter.createdAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span><p>{previewLetter.body}</p></div> : null}
+      {previewLetter ? <><div className="letter-paper"><OrnamentIcon kind={previewLetter.ornament} /><span className="letter-to">{new Date(previewLetter.createdAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span><p>{previewLetter.body}</p></div>{previewContext ? <button type="button" className="btn btn-danger" aria-label="비밀편지 삭제" disabled={Boolean(busy)} onClick={() => void prepareLetterDeletion({ ...previewContext, body: previewLetter.body })}><Trash2 />편지 삭제</button> : null}</> : null}
     </> : <>
-      <p className="modal-intro">발신자와 수신자를 실명으로 확인할 수 있어요. 본문은 내용 확인을 누른 편지만 불러와요. 창을 닫으면 다시 잠겨요.</p>
+      <p className="modal-intro">발신자와 수신자를 실명으로 확인할 수 있어요. 창을 닫으면 다시 잠겨요.</p>
       {privateError ? <p className="error-text" role="alert">{privateError}</p> : null}
       {privateLoading && !privateLetters.length ? <p className="loading-note" role="status">비밀편지 목록을 불러오고 있어요.</p> : null}
-      {privateLetters.length ? <div className="moderation-list">{privateLetters.map(letter => <article className={`letter-item ${letter.hidden ? 'is-hidden' : ''}`} key={letter.id}><OrnamentIcon kind={letter.ornament} /><div><p>{privateLetterRoute(letter)}</p><span className="small-copy">{new Date(letter.createdAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div><div className="admin-letter-actions"><button type="button" className="btn btn-subtle" disabled={Boolean(busy)} onClick={() => void inspectPrivateLetter(letter)}><Eye />내용 확인</button><button type="button" className="btn btn-subtle" disabled={Boolean(busy)} onClick={() => void hide(letter)}>{letter.hidden ? <Eye /> : <EyeOff />}{letter.hidden ? '다시 표시' : '숨기기'}</button></div></article>)}</div> : !privateLoading ? <p className="quiet-copy empty-copy">보관된 비밀편지가 없어요.</p> : null}
+      {privateLetters.length ? <div className="moderation-list">{privateLetters.map(letter => <article className={`letter-item ${letter.hidden ? 'is-hidden' : ''}`} key={letter.id}><OrnamentIcon kind={letter.ornament} /><div><p>{privateLetterRoute(letter)}</p><span className="small-copy">{new Date(letter.createdAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div><div className="admin-letter-actions"><button type="button" className="btn btn-subtle" disabled={Boolean(busy)} onClick={() => void inspectPrivateLetter(letter)}><Eye />내용 확인</button><button type="button" className="btn btn-subtle" disabled={Boolean(busy)} onClick={() => void hide(letter)}>{letter.hidden ? <Eye /> : <EyeOff />}{letter.hidden ? '다시 표시' : '숨기기'}</button><button type="button" className="btn btn-danger" aria-label="비밀편지 삭제" disabled={Boolean(busy)} onClick={() => void prepareLetterDeletion(letter)}><Trash2 />편지 삭제</button></div></article>)}</div> : !privateLoading ? <p className="quiet-copy empty-copy">보관된 비밀편지가 없어요.</p> : null}
     </>}
   </Modal> : null}
   {confirmReading ? <Modal title="편지 열람을 열까요?" onClose={() => setConfirmReading(false)}><p className="quiet-copy">편지 작성을 마감하고 전체편지를 공개해요. 비밀편지는 지정한 수신자에게 열려요.</p><div className="admin-confirm-actions"><button className="btn btn-subtle" onClick={() => setConfirmReading(false)}>돌아가기</button><button className="btn btn-primary" disabled={Boolean(busy)} onClick={() => void settings('readingOpen', true)}>{busy === 'readingOpen' ? '변경 중…' : '열람 열기'}</button></div>{error ? <p className="error-text" role="alert">{error}</p> : null}</Modal> : null}
   {confirmUnused ? <Modal title="미사용 코드를 모두 삭제할까요?" onClose={() => setConfirmUnused(false)}><p className="quiet-copy">현재 미사용 코드 <strong>{view.codeStats.available}개</strong>를 삭제해요. 사용 중인 <strong>{view.codeStats.claimed}개</strong>와 참여자·편지는 보존돼요. 삭제 시점에 사용 중인 코드도 보호돼요.</p><div className="admin-confirm-actions"><button className="btn btn-subtle" onClick={() => setConfirmUnused(false)}>돌아가기</button><button className="btn btn-danger" disabled={Boolean(busy)} onClick={() => void removeUnusedCodes()}>{busy === 'unused' ? '삭제 중…' : '미사용 코드 삭제'}</button></div>{error ? <p className="error-text" role="alert">{error}</p> : null}</Modal> : null}
   {confirmAll ? <Modal title="전체 자료를 영구 삭제할까요?" onClose={() => setConfirmAll(false)}><p className="quiet-copy">사용 중인 코드까지 전부 삭제하는 별도 작업이에요. 실명·닉네임·전체편지·비밀편지·추첨 결과를 지우며 되돌릴 수 없어요.</p><form className="form-stack admin-delete-form" onSubmit={removeAllData}><label className="field"><span>확인하려면 <strong>{DELETE_PHRASE}</strong>를 그대로 입력해주세요</span><input value={deletePhrase} onChange={event => setDeletePhrase(event.target.value)} autoComplete="off" spellCheck={false} placeholder={DELETE_PHRASE} /></label>{error ? <p className="error-text" role="alert">{error}</p> : null}<div className="admin-actions"><button type="button" className="btn btn-subtle" onClick={() => setConfirmAll(false)}>돌아가기</button><button className="btn btn-danger" disabled={Boolean(busy) || deletePhrase !== DELETE_PHRASE}>{busy === 'all-data' ? '삭제 중…' : '전체 자료 영구 삭제'}</button></div></form></Modal> : null}
   </main>;
+}
+
+function LetterDeleteConfirmation({ target, loading, error, pending, disabled, onCancel, onDelete }: { target: LetterDeleteTarget; loading: boolean; error: string; pending: boolean; disabled: boolean; onCancel: () => void; onDelete: () => void }) {
+  return <>
+    <p className="quiet-copy">{target.isPrivate ? '비밀편지' : '전체편지'}{target.context ? ` · ${target.context}` : ''}</p>
+    {loading ? <p className="loading-note" role="status">삭제할 편지를 확인하고 있어요.</p> : target.excerpt ? <div className="letter-paper"><p>{target.excerpt}</p></div> : null}
+    <p className="quiet-copy">편지를 영구 삭제합니다. 되돌릴 수 없습니다.</p>
+    {error ? <p className="error-text" role="alert">{error}</p> : null}
+    {pending ? <p className="small-copy" role="status">창을 닫아도 삭제 작업은 계속돼요.</p> : null}
+    <div className="admin-confirm-actions"><button type="button" className="btn btn-subtle" onClick={onCancel}>취소</button><button type="button" className="btn btn-danger" disabled={disabled || loading || Boolean(error)} onClick={onDelete}><Trash2 />{pending ? '삭제 중…' : '이 편지 영구 삭제'}</button></div>
+  </>;
 }

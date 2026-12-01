@@ -133,6 +133,15 @@ export default function Home() {
   const selectedNickname = selected?.recipientId === null ? event?.ornaments.find(ornament => ornament.id === selected.id)?.nickname : undefined;
   const writingOpen = event?.writingOpen ?? false;
   const readingOpen = event?.readingOpen ?? false;
+  const drawActive = Boolean(isParticipant && (localDemo || (panel === 'draw' && event?.draw)));
+  const previousDrawActive = useRef(false);
+  useEffect(() => {
+    const returning = previousDrawActive.current && !drawActive;
+    previousDrawActive.current = drawActive;
+    if (!returning) return;
+    const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-home-menu-toggle]')?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [drawActive]);
   useEffect(() => {
     if (!event || event.me) return;
     setSelected(null); selectedRef.current = null; setEditing(null);
@@ -178,7 +187,6 @@ export default function Home() {
       {isParticipant ? <><nav className="header-nav" aria-label="편지 메뉴">
         <button onClick={() => open('mine')}><Mail size={16} /><span>내 편지</span></button>
         <button className="inbox-nav" onClick={() => open('inbox')} aria-label={`받은 편지 ${inboxCount}개`}><LockKeyhole size={16} /><span>받은 편지</span>{inboxCount > 0 ? <span className="inbox-count" data-inbox-count={inboxCount} aria-hidden="true">{inboxCount}</span> : null}</button>
-        <button data-draw-trigger onClick={startLocalDemo} className="draw-nav" title="가상 럭키드로우 체험"><Gift size={16} /><span>럭키드로우</span></button>
       </nav>
       <button className="header-join" aria-label={`${event?.me?.nickname} 계정에서 나가기`} onClick={() => { void logout(); }}><span>{event?.me?.nickname}</span><LogOut size={14} /></button></> : null}
     </header>
@@ -208,13 +216,16 @@ export default function Home() {
       </div>}
     </section>
 
-    {isParticipant ? <HomeSceneMenu onActualDraw={event?.draw ? () => setPanel('draw') : undefined} snow={snow} onSnowChange={setSnow} onInfo={() => setPanel('info')} treePage={{ index: treePage.index, totalPages: treePage.totalPages, onChange: setTreeIndex }} /> : null}
+    {isParticipant ? <HomeSceneMenu onLocalDraw={startLocalDemo} onActualDraw={event?.draw ? () => setPanel('draw') : undefined} onNotice={setNotice} snow={snow} onSnowChange={setSnow} onInfo={() => setPanel('info')} treePage={{ index: treePage.index, totalPages: treePage.totalPages, onChange: setTreeIndex }} /> : null}
     {notice ? <div className="toast" role="status">{notice}</div> : null}
     {panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={async me => { authGeneration.current += 1; if (viewRef.current && viewRef.current.phase !== 'expired') { const next = { ...viewRef.current, me, inboxCount: 0 }; viewRef.current = next; setEvent(next); } setPanel(null); setNotice('참여가 완료됐어요.'); await refresh(); }} /> : null}
     {isParticipant && panel === 'compose' ? <ComposeModal editing={editing} canWrite={writingOpen} onClose={() => setPanel(null)} onSuccess={async secret => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : secret ? '비밀편지를 보냈어요.' : '편지를 저장했어요.'); }} /> : null}
     {isParticipant && (panel === 'mine' || panel === 'inbox') ? <LettersModal mode={panel} phase={phase} writingOpen={writingOpen} readingOpen={readingOpen} expiresAt={event?.expiresAt ?? null} onClose={() => { privateValidationEpoch.current += 1; setPanel(null); }} onRead={letter => { void read(letter.id, panel === 'mine'); }} onEdit={letter => { setEditing(letter); setPanel('compose'); }} onDeleted={() => { void refresh(); }} /> : null}
     {isParticipant && panel === 'letter' && selected ? <Modal title={selected.recipientId ? '비밀편지' : '전체편지'} onClose={() => { privateValidationEpoch.current += 1; selectedRef.current = null; setSelected(null); setPanel(null); }}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '지정한 수신자에게 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p><span className="letter-signature">{selected.recipientId && selected.senderVisibility === 'named' && selected.senderName ? `마음을 담아, ${selected.senderName}` : selectedNickname ? `마음을 담아, ${selectedNickname}` : '마음을 담아, 익명의 누군가가'}</span></div></Modal> : null}
-    {isParticipant && panel === 'info' ? <InfoModal onClose={() => setPanel(null)} /> : null}
+    {isParticipant && panel === 'info' ? <InfoModal onClose={() => {
+      setPanel(null);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-home-menu-toggle]')?.focus({ preventScroll: true }));
+    }} /> : null}
   </main>;
 }
 

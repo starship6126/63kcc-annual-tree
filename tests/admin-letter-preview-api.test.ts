@@ -148,6 +148,7 @@ describe('explicit single-letter operator moderation preview', () => {
     expect(JSON.stringify(result.data)).not.toContain(second.body);
     const adminList = await request('admin', { cookie: operator() });
     const publicEntry = adminList.data.letters.find((entry: { id: string }) => entry.id === publicLetter.id);
+    expect(publicEntry.body).toBe(publicLetter.body);
     for (const field of ['senderName', 'recipientName', 'authorId']) expect(publicEntry).not.toHaveProperty(field);
     for (const path of ['admin/letters', 'admin/letters?mode=all', `admin/letters/${publicLetter.id}/all`]) {
       const bulk = await request(path, { cookie: operator() });

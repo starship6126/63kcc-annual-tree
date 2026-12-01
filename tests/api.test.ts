@@ -60,11 +60,11 @@ describe('route-level disclosure and authorization', () => {
     expect((await request('people', { cookie: cookie('member') })).data).toEqual({ people: [] });
   });
 
-  it('never gives the admin private letter bodies, or public bodies before reveal', async () => {
+  it('shows operators public bodies before reveal while keeping private letters out of the default list', async () => {
     const state = memory.state!; const legacy = write(state, 0, 1, '개인편지비밀'); delete legacy.operatorReadable; write(state, 0, null, '전체편지내용');
     expect((await request('admin')).res.status).toBe(401);
     const before = await request('admin', { cookie: cookie('admin') });
-    expect(before.data.letters.map((letter: { body: string }) => letter.body)).toEqual(['']);
+    expect(before.data.letters.map((letter: { body: string }) => letter.body)).toEqual(['전체편지내용']);
     reveal(state, CLOSE); vi.setSystemTime(CLOSE);
     const after = await request('admin', { cookie: cookie('admin') });
     expect(after.data.letters.map((letter: { body: string }) => letter.body)).toEqual(['전체편지내용']);

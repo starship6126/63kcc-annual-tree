@@ -106,7 +106,7 @@ describe('private letters stay off the public tree and retain personal mailbox a
       expect(result.data.letters).toHaveLength(2);
       for (const letter of [letters.publicLetter, letters.hiddenPublic]) {
         const entry = result.data.letters.find((entry: { id: string }) => entry.id === letter.id);
-        expect(entry).toEqual({ id: letter.id, body: readingOpen ? letter.body : '', ornament: letter.ornament, recipientId: null, createdAt: letter.createdAt, hidden: letter.hidden });
+        expect(entry).toEqual({ id: letter.id, body: letter.body, ornament: letter.ornament, recipientId: null, createdAt: letter.createdAt, hidden: letter.hidden });
       }
       const privateList = await request('admin/private/letters', { cookie: `${cookie}; kcc_private_admin=${signSession('operator', 'private-admin')}` });
       expect(privateList.status).toBe(200); expect(privateList.data.letters).toHaveLength(5);

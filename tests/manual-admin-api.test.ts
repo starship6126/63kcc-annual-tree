@@ -156,6 +156,7 @@ describe('manual organizer controls through actual route transactions', () => {
     await letter('공개전전체본문');
     const ordinary = await request('admin', { cookie: operator() });
     expect(ordinary.body.letters).toHaveLength(1);
+    expect(ordinary.body.letters[0].body).toBe('공개전전체본문');
     for (const id of [created.body.letter.id, legacy.id]) expect(JSON.stringify(ordinary.body)).not.toContain(id);
     expect((await request('admin/private/letters', { cookie: operator() })).status).toBe(403);
     const before = await request('admin/private/letters', { cookie: unlocked() });

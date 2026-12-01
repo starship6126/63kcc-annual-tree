@@ -51,11 +51,11 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('short-lived private management scope', () => {
-  it.each([false, true])('keeps the default admin response public-only even with a private scope when readingOpen=%s', async readingOpen => {
+  it.each([false, true])('keeps the default admin response public-only with full public bodies when readingOpen=%s', async readingOpen => {
     const state = memory.state!; const letters = seed(); if (readingOpen) reveal(state, OPEN);
     for (const cookie of [operator(), unlocked()]) {
       const result = await request('admin', { cookie }); expect(result.status).toBe(200);
-      expect(result.data.letters).toEqual([{ id: letters.publicLetter.id, body: readingOpen ? 'PUBLIC-BODY' : '', ornament: 'star', recipientId: null, hidden: false, createdAt: letters.publicLetter.createdAt }]);
+      expect(result.data.letters).toEqual([{ id: letters.publicLetter.id, body: 'PUBLIC-BODY', ornament: 'star', recipientId: null, hidden: false, createdAt: letters.publicLetter.createdAt }]);
       expect(result.data).not.toHaveProperty('privateLetterCount');
       for (const field of ['senderName', 'recipientName', 'authorId']) expect(result.data.letters[0]).not.toHaveProperty(field);
       for (const letter of [letters.privateLetter, letters.hidden]) for (const value of [letter.id, letter.body]) expect(result.text).not.toContain(value);

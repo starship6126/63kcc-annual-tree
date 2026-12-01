@@ -155,6 +155,10 @@ describe('private sender identity is chosen by the author and disclosed only to 
     expect(created.status).toBe(201); const id = created.data.letter.id;
     const own = await get(id, attendee());
     for (const field of ['senderVisibility', 'senderName', 'authorId', 'operatorReadable']) expect(own.data.letter).not.toHaveProperty(field);
+    const managed = await request('admin', { cookie: operator() });
+    expect(managed.data.letters).toHaveLength(1); expect(managed.data.letters[0].body).toBe('PUBLIC-SENTINEL');
+    expect((await request('letters?mode=public', { cookie: attendee(2) })).data.letters).toEqual([]);
+    expect((await get(id, attendee(1))).status).toBe(403);
     reveal(memory.state!, OPEN);
     for (const cookie of [attendee(1), attendee(2)]) {
       const read = await get(id, cookie);

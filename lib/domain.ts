@@ -176,6 +176,14 @@ export function removeLetter(state: State, memberId: string, id: string, now = D
   ensureTreeSlots(state);
   state.letters.splice(index, 1);
 }
+export function deleteManagedLetter(state: State, id: string) {
+  assertAlive(state);
+  const index = state.letters.findIndex(letter => letter.id === id);
+  if (index < 0) throw new AppError(404, '편지를 찾을 수 없어요.');
+  ensureTreeSlots(state);
+  state.letters.splice(index, 1);
+  return { deleted: true };
+}
 export function safeLetter(letter: StoredLetter, state: State, owner: boolean): Letter {
   const value: Letter = { id: letter.id, body: letter.body, ornament: letter.ornament, recipientId: letter.recipientId ? 'private' : null, createdAt: letter.createdAt };
   if (letter.recipientId !== null) {
