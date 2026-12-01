@@ -4,11 +4,11 @@ import './globals.css';
 const shareTitle = '63대 KCC 본부 애뉴얼파티';
 const shareDescription = '한 해의 고마움을 트리에 남겨주세요.';
 const shareImage = {
-  url: '/annual-tree-share-v3.jpg',
+  url: '/annual-tree-share-v4.jpg',
   width: 1200,
   height: 630,
   type: 'image/jpeg',
-  alt: '63대 KCC 본부 애뉴얼파티 초대장과 크게 배치된 크리스마스 트리 사진',
+  alt: '서울 야경과 금빛 트리, 63대 KCC 본부 애뉴얼파티',
 };
 
 export const metadata: Metadata = {
