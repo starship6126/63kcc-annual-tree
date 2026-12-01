@@ -331,9 +331,9 @@ function LettersModal({ mode, phase, writingOpen, readingOpen, expiresAt, onClos
 
 function InfoModal({ onClose }: { onClose: () => void }) {
   return <Modal title="편지를 남기는 법" onClose={onClose}><div className="info-list">
-    <div><PenLine size={19} /><p><strong>코드 입력 → 닉네임 등록 → 편지 작성</strong><span>개인 참여코드를 입력하고 실명과 닉네임을 등록한 뒤 편지를 작성해주세요. 작성이 열려 있는 동안 수정하거나 삭제할 수 있어요.</span></p></div>
+    <div><PenLine size={19} /><p><strong>편지를 작성해서 장식을 달아요</strong><span>개인 참여코드를 입력하고 실명과 닉네임을 등록한 뒤 편지를 작성해주세요. 작성이 열려 있는 동안 수정하거나 삭제할 수 있어요.</span></p></div>
     <div><Mail size={19} /><p><strong>전체편지와 비밀편지</strong><span>전체편지 장식에는 닉네임이 표시돼요. 비밀편지는 실명으로 수신자를 찾고, 익명으로 보낼지 내 실명을 표시할지 선택해요.</span></p></div>
-    <div><Gift size={19} /><p><strong>럭키드로우</strong><span>가입한 모든 참여자가 실명으로 실제 추첨에 참여해요. 럭키드로우 버튼은 결과가 저장되지 않는 가상 체험이에요.</span></p></div>
+    <div><Gift size={19} /><p><strong>한 사람, 하나의 행운</strong><span>한 명이 여러 장식을 달아놨어도 오직 1개의 공으로만 참여됩니다.</span></p></div>
     <div><ShieldCheck size={19} /><p><strong>자료 보관</strong><span>편지는 공개 후 3일간 보관하며 이후 운영진이 삭제해요.</span></p></div>
   </div><button className="btn btn-primary full-width" onClick={onClose}>알겠어요<Check size={16} /></button></Modal>;
 }
