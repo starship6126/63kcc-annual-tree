@@ -1,0 +1,57 @@
+.atmosphere {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  /* The photograph uses the same centered 16:9 cover crop on both screens. */
+  -webkit-mask-image: url('/tree-sky-mask.svg');
+  mask-image: url('/tree-sky-mask.svg');
+  -webkit-mask-size: cover;
+  mask-size: cover;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  mask-mode: alpha;
+}
+
+.flight {
+  position: absolute;
+  top: 6vh;
+  left: 0;
+  width: min(clamp(200px, 22vw, 500px), 24vh);
+  pointer-events: none;
+  animation: cross 78s linear -22s infinite;
+  will-change: transform;
+}
+
+.image {
+  display: block;
+  width: 100%;
+  height: auto;
+  opacity: 1;
+  filter: drop-shadow(0 0 2px rgba(248, 224, 176, .5));
+  animation: float 12s ease-in-out -3s infinite;
+}
+
+@keyframes cross {
+  from { transform: translate3d(calc(-100% - 2vw), 0, 0); }
+  to { transform: translate3d(calc(100vw + 2vw), 0, 0); }
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(-.25vh); }
+  50% { transform: translateY(.25vh); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flight {
+    left: 8%;
+    top: 10%;
+    animation: none;
+    transform: none;
+    will-change: auto;
+  }
+  .image { animation: none; transform: none; }
+}

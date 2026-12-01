@@ -349,30 +349,12 @@
 .stage-draw-modal .kcc-pinball { flex: 1; min-width: 0; min-height: 0; }
 .stage-demo-note { flex-shrink: 0; margin: 0 0 8px; color: var(--text-secondary); font-size: clamp(12px, 1.5vmin, 28px); line-height: 1.5; }
 
-/* The sleigh floats over the painting and below the event information. */
-.stage-sleigh-flight {
-  position: absolute;
-  top: 6vh;
-  left: 0;
-  z-index: 2;
-  width: min(clamp(200px, 22vw, 500px), 24vh);
-  pointer-events: none;
-  animation: stageSleighCross 78s linear -22s infinite;
-  will-change: transform;
-}
-.stage-sleigh-image { width: 100%; height: auto; opacity: 1; filter: drop-shadow(0 0 2px rgba(248,224,176,.5)); animation: stageSleighFloat 12s ease-in-out -3s infinite; }
 .stage-floating-tools { position: absolute; top: var(--stage-safe); right: var(--stage-safe); left: var(--stage-safe); z-index: 5; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
 .stage-floating-icon { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 10px; border: 0; border-radius: 8px; background: rgba(5,13,25,.2); color: var(--text-secondary); pointer-events: auto; }
 .stage-floating-icon:hover { background: rgba(244,236,222,.08); color: var(--text); }
 .stage-floating-actions { position: absolute; right: var(--stage-safe); bottom: var(--stage-safe); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-width: calc((100% - var(--stage-safe) * 2 - clamp(8px,1.6vmin,32px) * 2) / 4.8); }
 .stage-plain-button { min-height: 44px; padding: 8px 12px; border: 1px solid rgba(244,236,222,.22); border-radius: 8px; background: rgba(5,13,25,.28); color: var(--text); font-size: clamp(12px,1.5vmin,20px); line-height: 1.5; white-space: nowrap; }
 .stage-plain-button:hover:not(:disabled) { background: rgba(244,236,222,.08); }
-@keyframes stageSleighCross { from { transform: translate3d(calc(-100% - 2vw),0,0); } to { transform: translate3d(calc(100vw + 2vw),0,0); } }
-@keyframes stageSleighFloat { 0%,100% { transform: translateY(-.25vh); } 50% { transform: translateY(.25vh); } }
-@media (prefers-reduced-motion: reduce) {
-  .stage-sleigh-flight { left: 8%; top: 10%; animation: none; transform: none; will-change: auto; }
-  .stage-sleigh-image { animation: none; transform: none; }
-}
 
 /* Equal side tracks keep the tree at the viewport's geometric center.
    Only narrow portrait screens move the side panels into a compact top band. */

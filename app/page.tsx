@@ -2,12 +2,15 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowRight, Check, ChevronRight, Gift, LockKeyhole, LogOut, Mail, PenLine, ShieldCheck, Users } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, Gift, Info, LockKeyhole, LogOut, Mail, PenLine, ShieldCheck, Tv, Users } from 'lucide-react';
 import type { EventView, Letter, Ornament, Participant, Person } from '../lib/types';
 import { api } from '../components/api';
 import { demoDraw } from '../components/demo-draw';
 import DrawScreen from '../components/DrawScreen';
-import { ornamentPosition } from '../lib/ornament-layout';
+import { photoOrnamentPosition } from '../components/photo-ornament-layout';
+import StageOrnament from '../components/StageOrnament';
+import StageAtmosphere from '../components/StageAtmosphere';
+import './home.css';
 import { Modal, OrnamentIcon, ornamentKinds, ornamentNames } from '../components/ui';
 
 type Panel = 'join' | 'compose' | 'mine' | 'inbox' | 'letter' | 'demo' | 'info' | null;
@@ -109,7 +112,7 @@ export default function Home() {
   }
   const brand = <><span className="brand-mark"><img src="/kcc-mark.jpg" alt="KCC 본부 마크" width="404" height="440" /></span><span>KCC <span className="brand-year">63대 본부</span></span></>;
   if (isParticipant && panel === 'demo') return <DrawScreen draw={demoDraw} demo onBack={() => setPanel(null)} />;
-  return <main className={`home-page ${isParticipant ? 'home-participant' : 'home-entry'}`}>
+  return <main className={`home-page photo-home ${isParticipant ? 'home-participant' : 'home-entry'}`}>
     {isParticipant ? <a href="#main-content" className="skip-link">본문으로 건너뛰기</a> : null}
     <header className="site-header">
       {isParticipant ? <Link href="/" className="brand" aria-label="KCC 편지 트리 홈">{brand}</Link> : <div className="brand entry-brand">{brand}</div>}
@@ -122,21 +125,19 @@ export default function Home() {
     </header>
 
     <section className="winter-scene" id="main-content" aria-labelledby="event-title">
-      <div className="scene-art" aria-hidden="true"><img src="/winter-tree.webp" alt="" fetchPriority="high" /></div>
+      <div className="scene-art" aria-hidden="true"><img src="/winter-tree-stage-photo.webp" alt="" width="2560" height="1440" fetchPriority="high" /></div>
+      <StageAtmosphere />
       <div className="scene-shade" aria-hidden="true" />
       <div className="hero-heading">
-        <div className="event-date"><span className="fine-line" />2026. 12. 19 · 토요일<span className="fine-line" /></div>
-        <p className="event-host">63대 KCC 본부 애뉴얼파티</p>
-        <h1 id="event-title">마음을 걸어두는 밤</h1>
-        <p className="hero-description">한 해의 고마움을 트리에 남겨주세요</p>
+        <p className="event-host">63대 KCC 본부</p>
+        <h1 id="event-title">애뉴얼파티</h1>
+        <p className="hero-description">마음을 걸어두는 밤</p>
+        <div className="event-date">2026. 12. 19 · 토요일</div>
       </div>
       {isParticipant ? <>
-        <div className="tree-interaction" aria-label="편지 트리">
-          {event?.ornaments.map((ornament, index) => <button key={ornament.id} className="tree-ornament" style={ornamentPosition(index, event.ornaments.length)} title={ornament.nickname} onClick={() => { void read(ornament.id); }} aria-label={`${ornament.nickname ? `${ornament.nickname} 님의 ` : ''}${ornamentNames[ornament.ornament]} 편지 열기`}><OrnamentIcon kind={ornament.ornament} />{ornament.nickname ? <span className="ornament-nickname" aria-hidden="true" title={ornament.nickname}>{ornament.nickname}</span> : null}</button>)}
-          {!event?.ornaments.length && <div className="empty-tree-note"><span className="note-thread" /><PenLine size={15} /><span>첫 번째 마음을<br />기다리고 있어요</span></div>}
-        </div>
-        <div className="scene-side scene-side-left"><span>함께 채우는 트리</span><div className="side-stroke" /><p>우리의 한 해가<br />한 그루의 추억으로</p></div>
-        <div className="scene-side scene-side-right"><span className="side-date">12<span>/</span>19</span><span>편지 작성</span><p>{writingOpen ? '지금 남길 수 있어요' : '운영진이 열어드려요'}</p><button onClick={() => setPanel('info')}>행사 안내<ChevronRight size={14} /></button></div>
+        <div className="photo-tree-frame" aria-label="편지 트리"><div className="photo-tree-ornaments">
+          {event?.ornaments.map((ornament, index) => <button key={ornament.id} className="tree-ornament photo-tree-ornament" style={photoOrnamentPosition(index, event.ornaments.length, ornament.id)} title={ornament.nickname} onClick={() => { void read(ornament.id); }} aria-label={`${ornament.nickname ? `${ornament.nickname} 님의 ` : ''}${ornamentNames[ornament.ornament]} 편지 열기`}><StageOrnament kind={ornament.ornament} />{ornament.nickname ? <span className="photo-ornament-label" aria-hidden="true">{ornament.nickname}</span> : null}</button>)}
+        </div></div>
         <div className="hero-bottom">
           <div className={`phase-pill ${phase === 'writing' || phase === 'revealed' ? 'phase-live' : ''}`}><span />{phaseText[phase]}</div>
           <div className="heart-count">{event ? <>모인 편지 <strong>{event.stats.letters}</strong>장</> : '편지를 모으고 있어요'}</div>
@@ -151,7 +152,7 @@ export default function Home() {
       </div>}
     </section>
 
-    {isParticipant ? <footer className="site-footer"><span>함께여서 더 따뜻했던 우리의 2026</span><div><button onClick={() => setPanel('info')}>이용 안내</button><Link href="/stage">TV·행사장 화면</Link>{event?.isAdmin ? <Link href="/admin">운영</Link> : null}<span>KCC 63</span></div></footer> : null}
+    {isParticipant ? <footer className="site-footer"><span>함께여서 더 따뜻했던 우리의 2026</span><div><button onClick={() => setPanel('info')} aria-label="이용 안내"><Info size={18} /><span className="footer-label">이용 안내</span></button><Link href="/stage" aria-label="TV·행사장 화면"><Tv size={18} /><span className="footer-label">TV·행사장 화면</span></Link>{event?.isAdmin ? <Link href="/admin" data-admin-link aria-label="운영"><ShieldCheck size={18} /><span className="footer-label">운영</span></Link> : null}</div></footer> : null}
     {notice ? <div className="toast" role="status">{notice}</div> : null}
     {panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={async me => { authGeneration.current += 1; if (viewRef.current && viewRef.current.phase !== 'expired') { const next = { ...viewRef.current, me }; viewRef.current = next; setEvent(next); } setPanel(null); setNotice('우리의 트리에 오신 걸 환영해요.'); await refresh(); }} /> : null}
     {isParticipant && panel === 'compose' ? <ComposeModal editing={editing} canWrite={writingOpen} onClose={() => setPanel(null)} onSuccess={async () => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : '트리에 마음 하나를 걸었어요.'); }} /> : null}
