@@ -1,5 +1,8 @@
-import { get, put, BlobPreconditionFailedError } from '@vercel/blob';
+import { get, put, BlobPreconditionFailedError, BlobServiceRateLimited } from '@vercel/blob';
 import { ensureTreeSlots, initialState, type State } from './domain';
+// The SDK otherwise retries ambiguous network writes before our CAS loop sees
+// their outcome. Only this layer may retry a definitively rejected operation.
+process.env.VERCEL_BLOB_RETRIES = '0';
 const PATH = 'event/kcc-63-state.json';
 export interface Snapshot { state: State; etag: string | null }
 export interface Adapter { read(): Promise<Snapshot>; write(state: State, etag: string | null): Promise<void> }
@@ -19,16 +22,91 @@ export const blobAdapter: Adapter = {
 export function conflict(error: unknown): boolean {
   return error instanceof BlobPreconditionFailedError || (error instanceof Error && /already exists|precondition/i.test(error.message));
 }
-export async function transact<T>(fn: (state: State) => T, adapter: Adapter = blobAdapter, _now = Date.now()): Promise<T> {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const { state, etag } = await adapter.read();
-    ensureTreeSlots(state);
-    const result = fn(state); state.revision++;
-    try { await adapter.write(state, etag); return result; }
-    catch (error) { if (!conflict(error) || attempt === 7) throw error; }
-    await new Promise(resolve => setTimeout(resolve, 15 * 2 ** attempt));
+const COLLECT_MS = 20;
+const MAX_BATCH_SIZE = 64;
+const MAX_ATTEMPTS = 40;
+const RETRY_BUDGET_MS = 30_000;
+type Outcome = { ok: true; value: unknown } | { ok: false; error: unknown };
+interface Pending {
+  apply(state: State): unknown;
+  resolve(value: unknown): void;
+  reject(error: unknown): void;
+}
+interface Queue { pending: Pending[]; running: boolean; timer?: ReturnType<typeof setTimeout> }
+const queues = new WeakMap<Adapter, Queue>();
+
+function applyBatch(state: State, batch: Pending[]): { state: State; outcomes: Outcome[]; accepted: number } {
+  const outcomes: Outcome[] = [];
+  let accepted = 0;
+  for (const job of batch) {
+    try {
+      // A rejected callback cannot leave partial mutations in its neighbors.
+      const candidate = structuredClone(state);
+      ensureTreeSlots(candidate);
+      const result = job.apply(candidate);
+      candidate.revision++;
+      const value = structuredClone(result);
+      state = candidate; accepted++;
+      outcomes.push({ ok: true, value });
+    } catch (error) { outcomes.push({ ok: false, error }); }
   }
-  throw new Error('Could not commit event state');
+  return { state, outcomes, accepted };
+}
+
+async function commitBatch(batch: Pending[], adapter: Adapter): Promise<Outcome[]> {
+  const started = Date.now();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const snapshot = await adapter.read();
+      // Retry every callback against the latest state, including authorization.
+      const result = applyBatch(snapshot.state, batch);
+      if (result.accepted) await adapter.write(result.state, snapshot.etag);
+      return result.outcomes;
+    } catch (error) {
+      const limited = error instanceof BlobServiceRateLimited;
+      if ((!conflict(error) && !limited) || attempt + 1 >= MAX_ATTEMPTS) throw error;
+      const backoff = Math.min(2000, 200 * 2 ** attempt) * (.5 + Math.random());
+      const retryAfter = limited && Number.isFinite(error.retryAfter) ? Math.max(0, error.retryAfter * 1000) : 0;
+      const delay = Math.max(backoff, retryAfter);
+      if (Date.now() - started + delay >= RETRY_BUDGET_MS) throw error;
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (Date.now() - started >= RETRY_BUDGET_MS) throw error;
+    }
+  }
+}
+
+function schedule(adapter: Adapter, queue: Queue) {
+  if (queue.running || queue.timer !== undefined) return;
+  queue.timer = setTimeout(() => { queue.timer = undefined; void drain(adapter, queue); }, COLLECT_MS);
+}
+
+async function drain(adapter: Adapter, queue: Queue) {
+  queue.running = true;
+  const batch = queue.pending.splice(0, MAX_BATCH_SIZE);
+  try {
+    const outcomes = await commitBatch(batch, adapter);
+    outcomes.forEach((outcome, index) => {
+      if (outcome.ok) batch[index].resolve(outcome.value);
+      else batch[index].reject(outcome.error);
+    });
+  } catch (error) { batch.forEach(job => job.reject(error)); }
+  finally {
+    queue.running = false;
+    if (queue.pending.length) schedule(adapter, queue);
+  }
+}
+
+/** Callbacks must be synchronous and side-effect free: CAS conflicts re-run them. */
+export function transact<T>(fn: (state: State) => T, adapter: Adapter = blobAdapter, _now = Date.now()): Promise<T> {
+  let queue = queues.get(adapter);
+  if (!queue) { queue = { pending: [], running: false }; queues.set(adapter, queue); }
+  const current = queue;
+  const promise = new Promise<T>((resolve, reject) => current.pending.push({ apply: fn, resolve: value => resolve(value as T), reject }));
+  if (!current.running && current.pending.length >= MAX_BATCH_SIZE) {
+    if (current.timer !== undefined) { clearTimeout(current.timer); current.timer = undefined; }
+    void drain(adapter, current);
+  } else schedule(adapter, current);
+  return promise;
 }
 export async function readState(adapter: Adapter = blobAdapter, _now = Date.now()): Promise<State> {
   const { state } = await adapter.read();

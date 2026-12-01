@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowRight, Check, ChevronRight, Gift, LockKeyhole, LogOut, Mail, PenLine, ShieldCheck, Users } from 'lucide-react';
 import type { Draw, EventView, Letter, Ornament, Participant, Person, Ticket } from '../lib/types';
 import { api, ApiError } from '../components/api';
+import { fetchPublicTree, isCurrentPublicRead, POLL_INTERVALS, PUBLIC_TREE_HOLD_MS, publicPollAllowed, publicTreeUpdate } from '../components/public-tree-client';
 import DrawScreen from '../components/DrawScreen';
 import { demoTickets } from '../components/demo-draw';
 import { photoOrnamentPosition } from '../components/photo-ornament-layout';
@@ -32,6 +33,13 @@ export default function Home() {
   const selectedRef = useRef<Letter | null>(null);
   const selectedOwnRef = useRef(false);
   const authGeneration = useRef(0);
+  const personalSequence = useRef(0);
+  const personalApplied = useRef(0);
+  const personalPending = useRef(0);
+  const publicAuthority = useRef(0);
+  const publicSequence = useRef(0);
+  const publicApplied = useRef(0);
+  const publicHoldUntil = useRef(0);
   const panelRef = useRef<Panel>(null);
   const privateValidationEpoch = useRef(0);
   const privateValidationSequence = useRef(0);
@@ -50,9 +58,16 @@ export default function Home() {
   }, []);
   const refresh = useCallback(async () => {
     const generation = authGeneration.current;
+    const request = ++personalSequence.current;
+    personalPending.current += 1;
+    publicAuthority.current += 1;
+    publicHoldUntil.current = Date.now() + PUBLIC_TREE_HOLD_MS;
     try {
       const next = await api<EventView>('/api/event');
-      if (generation !== authGeneration.current) return;
+      if (generation !== authGeneration.current || request < personalApplied.current) return;
+      personalApplied.current = request;
+      publicAuthority.current += 1;
+      publicHoldUntil.current = Date.now() + PUBLIC_TREE_HOLD_MS;
       const expired = next.phase === 'expired' || viewRef.current?.phase === 'expired' || Boolean(next.expiresAt && Date.now() >= new Date(next.expiresAt).getTime());
       if (viewRef.current?.me?.id !== next.me?.id) {
         setTreeIndex(0); setLocalDemo(null); setSelected(null); selectedRef.current = null; setEditing(null);
@@ -93,17 +108,37 @@ export default function Home() {
         }
       }
       setError('');
-    } catch (err) { if (generation === authGeneration.current) setError(err instanceof Error ? err.message : '연결을 확인해주세요.'); }
+    } catch (err) { if (generation === authGeneration.current && request >= personalApplied.current) setError(err instanceof Error ? err.message : '연결을 확인해주세요.'); }
+    finally { personalPending.current -= 1; }
   }, [expireView]);
+  const refreshPublic = useCallback(async () => {
+    if (!publicPollAllowed(Date.now(), publicHoldUntil.current, personalPending.current)) return;
+    const started = { generation: authGeneration.current, authority: publicAuthority.current, sequence: ++publicSequence.current };
+    try {
+      const incoming = await fetchPublicTree();
+      if (!isCurrentPublicRead(started, { generation: authGeneration.current, authority: publicAuthority.current, applied: publicApplied.current })) return;
+      publicApplied.current = started.sequence;
+      const update = publicTreeUpdate(viewRef.current, incoming, Date.now(), publicHoldUntil.current);
+      if (update.kind === 'confirm') { void refresh(); return; }
+      if (update.kind !== 'merge') return;
+      viewRef.current = update.view; setEvent(update.view);
+      setTreeIndex(index => getOrnamentTreePage(update.view.ornaments, index).index);
+      const current = selectedRef.current;
+      if (current && !current.recipientId && !update.view.ornaments.some(ornament => ornament.id === current.id)) {
+        selectedRef.current = null; setSelected(null); setPanel(value => value === 'letter' ? null : value);
+      }
+    } catch { /* Personalized refresh and explicit actions report connection failures. */ }
+  }, [refresh]);
   useEffect(() => {
     void refresh();
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 20000);
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, POLL_INTERVALS.personal);
+    const publicTimer = setInterval(() => { if (document.visibilityState === 'visible') void refreshPublic(); }, POLL_INTERVALS.publicTree);
     const focus = () => { void refresh(); };
     window.addEventListener('focus', focus);
-    return () => { clearInterval(timer); window.removeEventListener('focus', focus); };
-  }, [refresh]);
+    return () => { clearInterval(timer); clearInterval(publicTimer); authGeneration.current += 1; publicAuthority.current += 1; window.removeEventListener('focus', focus); };
+  }, [refresh, refreshPublic]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 4500); return () => clearTimeout(timer); }, [notice]);
-  const open = (target: Panel) => { setEditing(null); setPanel((target === 'compose' || target === 'mine' || target === 'inbox') && !event?.me ? 'join' : target); };
+  const open = (target: Panel) => { setEditing(null); setPanel((target === 'compose' || target === 'mine' || target === 'inbox') && !event?.me ? 'join' : target); void refresh(); };
   const read = async (id: string, own = false) => {
     const reader = viewRef.current?.me;
     if (!reader) { setPanel('join'); return; }
@@ -407,7 +442,7 @@ function LettersModal({ mode, phase, writingOpen, readingOpen, expiresAt, onClos
       } finally { if (active) setLoading(false); }
     };
     void load();
-    const interval = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, 15000);
+    const interval = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, POLL_INTERVALS.letters);
     const focus = () => { void load(); };
     window.addEventListener('focus', focus);
     const expiryTimer = deadline === null ? null : setTimeout(() => { if (active) setLetters([]); }, Math.max(0, deadline - Date.now()));

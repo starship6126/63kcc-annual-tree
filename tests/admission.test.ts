@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { attemptAdmission } from '../lib/admission';
 import { initialState, reveal, throttle, type State } from '../lib/domain';
 import { transact, type Adapter } from '../lib/store';
@@ -19,6 +19,11 @@ function storedAdmissions(seed: State) {
 }
 const KEY = 'shared-ip-hash';
 const record = (state: State, key = KEY) => state.attempts.find(item => item.key === key);
+async function commitWithTimers<T>(work: () => Promise<T>): Promise<T> {
+  const result = work();
+  await vi.runAllTimersAsync();
+  return result;
+}
 
 describe('transactional participation admission', () => {
   it('commits invalid-code failures as outcomes so API errors cannot roll either counter back', async () => {
@@ -83,16 +88,19 @@ describe('transactional participation admission', () => {
   });
 
   it('caps even valid-code requests at 300 per minute and reopens at the exact burst deadline', async () => {
+    vi.useFakeTimers();
+    try {
     const seed = initialState(); seed.codes.push({ hash: 'valid-code-hash', claimedBy: null });
     const storage = storedAdmissions(seed);
     for (let index = 0; index < 300; index++) {
-      expect((await transact(state => attemptAdmission(state, 'valid-code-hash', {}, KEY, OPEN), storage.adapter, OPEN)).kind).toBe('admitted');
+      expect((await commitWithTimers(() => transact(state => attemptAdmission(state, 'valid-code-hash', {}, KEY, OPEN), storage.adapter, OPEN))).kind).toBe('admitted');
     }
-    expect(await transact(state => attemptAdmission(state, 'valid-code-hash', {}, KEY, OPEN + 59999), storage.adapter, OPEN + 59999)).toEqual({ kind: 'throttled' });
+    expect(await commitWithTimers(() => transact(state => attemptAdmission(state, 'valid-code-hash', {}, KEY, OPEN + 59999), storage.adapter, OPEN + 59999))).toEqual({ kind: 'throttled' });
     expect(record(storage.state, `${KEY}:burst`)?.count).toBe(300);
     expect(record(storage.state)).toBeUndefined();
-    expect(await transact(state => attemptAdmission(state, 'valid-code-hash', {}, KEY, OPEN + 60000), storage.adapter, OPEN + 60000)).toEqual({ kind: 'admitted', member: null });
+    expect(await commitWithTimers(() => transact(state => attemptAdmission(state, 'valid-code-hash', {}, KEY, OPEN + 60000), storage.adapter, OPEN + 60000))).toEqual({ kind: 'admitted', member: null });
     expect(record(storage.state, `${KEY}:burst`)).toEqual({ key: `${KEY}:burst`, count: 1, until: OPEN + 120000 });
+    } finally { vi.useRealTimers(); }
   });
 
   it('keeps the failed-guess budget across burst windows and resets it only at fifteen minutes', () => {
@@ -106,17 +114,20 @@ describe('transactional participation admission', () => {
   });
 
   it('commits burst usage for a known code even when registration validation rejects the profile', async () => {
+    vi.useFakeTimers();
+    try {
     const state = initialState(); state.codes.push({ hash: 'known-code', claimedBy: null });
     const storage = storedAdmissions(state);
     for (let index = 0; index < 300; index++) {
-      const result = await transact(s => attemptAdmission(s, 'known-code', { realName: '짧', nickname: '별명' }, KEY, OPEN), storage.adapter, OPEN);
+      const result = await commitWithTimers(() => transact(s => attemptAdmission(s, 'known-code', { realName: '짧', nickname: '별명' }, KEY, OPEN), storage.adapter, OPEN));
       expect(result).toMatchObject({ kind: 'rejected', status: 400 });
     }
-    expect(await transact(s => attemptAdmission(s, 'known-code', {}, KEY, OPEN), storage.adapter, OPEN)).toEqual({ kind: 'throttled' });
+    expect(await commitWithTimers(() => transact(s => attemptAdmission(s, 'known-code', {}, KEY, OPEN), storage.adapter, OPEN))).toEqual({ kind: 'throttled' });
     expect(record(storage.state, `${KEY}:burst`)?.count).toBe(300);
     expect(record(storage.state)).toBeUndefined();
     expect(storage.state.participants).toEqual([]);
     expect(storage.state.codes[0].claimedBy).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it('does not convert unexpected server failures into recoverable validation outcomes', async () => {

@@ -5,8 +5,11 @@ import { RETENTION_MS, drawWinners, eraseEvent, finishDraw, initialState, regist
 const mocked = vi.hoisted(() => ({
   get: vi.fn(), put: vi.fn(),
   Conflict: class BlobPreconditionFailedError extends Error {},
+  RateLimited: class BlobServiceRateLimited extends Error {
+    constructor(public readonly retryAfter = 0) { super('rate limited'); }
+  },
 }));
-vi.mock('@vercel/blob', () => ({ get: mocked.get, put: mocked.put, BlobPreconditionFailedError: mocked.Conflict }));
+vi.mock('@vercel/blob', () => ({ get: mocked.get, put: mocked.put, BlobPreconditionFailedError: mocked.Conflict, BlobServiceRateLimited: mocked.RateLimited }));
 
 import { blobAdapter, conflict, readState, transact, type Adapter } from '../lib/store';
 
@@ -26,6 +29,147 @@ function memoryAdapter(seed: State = initialState()) {
 }
 
 describe('storage compare-and-swap acceptance', () => {
+  it('coalesces fifty simultaneous writes while preserving all fifty revisions', async () => {
+    const memory = memoryAdapter();
+    await Promise.all(Array.from({ length: 50 }, (_, index) => transact(state => {
+      state.codes.push({ hash: `burst-${index}`, claimedBy: null }); return index;
+    }, memory.adapter)));
+    expect(memory.state.codes.map(code => code.hash)).toEqual(Array.from({ length: 50 }, (_, index) => `burst-${index}`));
+    expect(memory.state.revision).toBe(50);
+    expect(memory.writes).toBe(1);
+  });
+
+  it('bounds burst batches and drains requests arriving behind an active batch', async () => {
+    const memory = memoryAdapter();
+    await Promise.all(Array.from({ length: 130 }, (_, index) => transact(state => {
+      state.codes.push({ hash: `bounded-${index}`, claimedBy: null });
+    }, memory.adapter)));
+    expect(memory.state.codes.map(code => code.hash)).toEqual(Array.from({ length: 130 }, (_, index) => `bounded-${index}`));
+    expect(memory.state.revision).toBe(130); expect(memory.writes).toBe(3);
+  });
+
+  it('does not write when every callback fails and still accepts a later batch', async () => {
+    const memory = memoryAdapter();
+    const failed = await Promise.allSettled([0, 1].map(index => transact(state => {
+      state.codes.push({ hash: `invalid-${index}`, claimedBy: null }); throw new Error('invalid');
+    }, memory.adapter)));
+    expect(failed.every(result => result.status === 'rejected')).toBe(true);
+    expect(memory.writes).toBe(0); expect(memory.state.revision).toBe(0);
+    await transact(state => state.codes.push({ hash: 'later', claimedBy: null }), memory.adapter);
+    expect(memory.state.codes.map(code => code.hash)).toEqual(['later']); expect(memory.writes).toBe(1);
+  });
+
+  it('rolls back only a failed callback and snapshots each accepted result before later callbacks', async () => {
+    const memory = memoryAdapter();
+    const results = await Promise.allSettled([
+      transact(state => { state.codes.push({ hash: 'first', claimedBy: null }); return state.codes; }, memory.adapter),
+      transact(state => { state.codes.push({ hash: 'rolled-back', claimedBy: null }); throw new Error('not allowed'); }, memory.adapter),
+      transact(state => { state.codes[0].hash = 'later'; state.codes.push({ hash: 'last', claimedBy: null }); return state.codes; }, memory.adapter),
+    ]);
+    expect(results).toEqual([
+      { status: 'fulfilled', value: [{ hash: 'first', claimedBy: null }] },
+      { status: 'rejected', reason: expect.objectContaining({ message: 'not allowed' }) },
+      { status: 'fulfilled', value: [{ hash: 'later', claimedBy: null }, { hash: 'last', claimedBy: null }] },
+    ]);
+    expect(memory.state.codes.map(code => code.hash)).toEqual(['later', 'last']);
+    expect(memory.state.revision).toBe(2); expect(memory.writes).toBe(1);
+    if (results[2].status === 'fulfilled') results[2].value[0].hash = 'response mutation';
+    expect(memory.state.codes[0].hash).toBe('later');
+  });
+
+  it('returns a detached result even when an adapter retains the committed object', async () => {
+    let stored = initialState();
+    const adapter: Adapter = { read: async () => ({ state: stored, etag: null }), write: async next => { stored = next; } };
+    const result = await transact(state => { state.codes.push({ hash: 'durable', claimedBy: null }); return state.codes; }, adapter);
+    result[0].hash = 'response-only';
+    expect(stored.codes[0].hash).toBe('durable'); expect(stored.revision).toBe(1);
+  });
+
+  it('acknowledges no successful callback until its shared durable write completes', async () => {
+    let release!: () => void;
+    let writing!: () => void;
+    const started = new Promise<void>(resolve => { writing = resolve; });
+    const adapter: Adapter = { read: async () => ({ state: initialState(), etag: null }), write: vi.fn(async () => {
+      writing(); await new Promise<void>(resolve => { release = resolve; });
+    }) };
+    const acknowledged: string[] = [];
+    const first = transact(() => 'one', adapter).then(value => { acknowledged.push(value); });
+    const second = transact(() => 'two', adapter).then(value => { acknowledged.push(value); });
+    await started; expect(acknowledged).toEqual([]); expect(adapter.write).toHaveBeenCalledTimes(1);
+    release(); await Promise.all([first, second]); expect(acknowledged).toEqual(['one', 'two']);
+  });
+
+  it('reexecutes callbacks on a fresh CAS snapshot and rechecks failed authorization', async () => {
+    let stored = initialState(); let version = 0; let writes = 0;
+    const adapter: Adapter = { read: async () => ({ state: structuredClone(stored), etag: String(version) }), write: async (next, etag) => {
+      writes++;
+      if (writes === 1) { stored.writingOpen = false; stored.revision++; version++; throw new mocked.Conflict('other instance closed writing'); }
+      expect(etag).toBe(String(version)); stored = structuredClone(next); version++;
+    } };
+    const seen = vi.fn((state: State) => { if (!state.writingOpen) throw new Error('closed'); state.codes.push({ hash: 'must-not-save', claimedBy: null }); return true; });
+    await expect(transact(seen, adapter)).rejects.toThrow('closed');
+    expect(seen).toHaveBeenCalledTimes(2); expect(writes).toBe(1);
+    expect(stored.codes).toEqual([]); expect(stored.revision).toBe(1);
+  });
+
+  it('surfaces an ambiguous write failure to every accepted callback without retry or double commit', async () => {
+    const failure = new Error('connection lost after provider may have committed');
+    const adapter: Adapter = { read: vi.fn(async () => ({ state: initialState(), etag: null })), write: vi.fn(async () => { throw failure; }) };
+    const results = await Promise.allSettled([transact(() => 'one', adapter), transact(() => 'two', adapter)]);
+    expect(results).toEqual([{ status: 'rejected', reason: failure }, { status: 'rejected', reason: failure }]);
+    expect(adapter.read).toHaveBeenCalledTimes(1); expect(adapter.write).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a provider rate-limit rejection with its retry-after delay', async () => {
+    vi.useFakeTimers();
+    try {
+      const adapter: Adapter = { read: vi.fn(async () => ({ state: initialState(), etag: null })), write: vi.fn()
+        .mockRejectedValueOnce(new mocked.RateLimited(1)).mockResolvedValue(undefined) };
+      const done = transact(() => 'saved', adapter);
+      void done.catch(() => {}); // The rejection is asserted below, never left unhandled while advancing timers.
+      await vi.advanceTimersByTimeAsync(999);
+      expect(adapter.write).toHaveBeenCalledTimes(1);
+      await vi.runAllTimersAsync(); expect(await done).toBe('saved');
+      expect(adapter.read).toHaveBeenCalledTimes(2); expect(adapter.write).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('retries an explicit rate-limited read but not a generic error merely carrying status429', async () => {
+    const adapter: Adapter = { read: vi.fn().mockRejectedValueOnce(new mocked.RateLimited())
+      .mockResolvedValue({ state: initialState(), etag: null }), write: vi.fn() };
+    expect(await transact(() => 'saved', adapter)).toBe('saved');
+    expect(adapter.read).toHaveBeenCalledTimes(2); expect(adapter.write).toHaveBeenCalledTimes(1);
+    const unknown = Object.assign(new Error('network failure with unknown commit status'), { status: 429 });
+    const unsafe: Adapter = { read: vi.fn(async () => ({ state: initialState(), etag: null })), write: vi.fn(async () => { throw unknown; }) };
+    await expect(transact(() => true, unsafe)).rejects.toBe(unknown);
+    expect(unsafe.write).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not begin another attempt after a delayed retry timer passes the elapsed budget', async () => {
+    vi.useFakeTimers();
+    try {
+      const failure = new mocked.Conflict('busy');
+      const adapter: Adapter = { read: vi.fn(async () => ({ state: initialState(), etag: null })), write: vi.fn(async () => { throw failure; }) };
+      const result = expect(transact(() => true, adapter)).rejects.toBe(failure);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(adapter.write).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + 30_000);
+      await vi.runAllTimersAsync(); await result;
+      expect(adapter.write).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not exceed the elapsed retry budget or sleep past a provider retry-after deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const failure = new mocked.RateLimited(31);
+      const adapter: Adapter = { read: vi.fn(async () => ({ state: initialState(), etag: null })), write: vi.fn(async () => { throw failure; }) };
+      const result = expect(transact(() => true, adapter)).rejects.toBe(failure);
+      await vi.runAllTimersAsync(); await result;
+      expect(adapter.write).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('commits a successful result with incremented revision', async () => {
     const memory = memoryAdapter();
     const result = await transact(state => { state.codes.push({ hash: 'fresh', claimedBy: null }); return 'saved'; }, memory.adapter, OPEN);
@@ -46,7 +190,7 @@ describe('storage compare-and-swap acceptance', () => {
     expect(failed.reason).toMatchObject({ status: 409 });
     expect(memory.state.participants).toHaveLength(1);
     expect(memory.state.codes.filter(c => c.claimedBy)).toHaveLength(1);
-    expect(memory.writes).toBeGreaterThanOrEqual(2);
+    expect(memory.writes).toBe(1);
   });
 
   it('returns the same account for concurrent claims against one participation code', async () => {
@@ -107,14 +251,15 @@ describe('storage compare-and-swap acceptance', () => {
     expect(adapter.write).not.toHaveBeenCalled();
   });
 
-  it('bounds CAS retries and propagates the eighth conflict', async () => {
+  it('bounds attempts at forty independently of the separately enforced elapsed deadline', async () => {
     vi.useFakeTimers();
     try {
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now());
       const failure = new mocked.Conflict('persistent conflict');
       const adapter: Adapter = { read: vi.fn(async () => ({ state: initialState(), etag: 'etag' })), write: vi.fn(async () => { throw failure; }) };
       const result = expect(transact(() => 'result', adapter, OPEN)).rejects.toBe(failure);
       await vi.runAllTimersAsync(); await result;
-      expect(adapter.write).toHaveBeenCalledTimes(8); expect(adapter.read).toHaveBeenCalledTimes(8);
+      expect(adapter.write).toHaveBeenCalledTimes(40); expect(adapter.read).toHaveBeenCalledTimes(40);
     } finally { vi.useRealTimers(); }
   });
 
@@ -129,6 +274,18 @@ describe('storage compare-and-swap acceptance', () => {
 });
 
 describe('manual retention and provider adapter', () => {
+  it('disables SDK retries and does not reapply an ambiguously committed provider write', async () => {
+    const failure = new Error('response lost after commit');
+    let providerCommits = 0;
+    mocked.get.mockReset().mockResolvedValue({ statusCode: 200, stream: new Response(JSON.stringify(initialState())).body, blob: { etag: 'v1' } });
+    mocked.put.mockReset().mockImplementation(async () => {
+      expect(process.env.VERCEL_BLOB_RETRIES).toBe('0'); providerCommits++; throw failure;
+    });
+    const callback = vi.fn((state: State) => state.codes.push({ hash: 'one-commit', claimedBy: null }));
+    await expect(transact(callback)).rejects.toBe(failure);
+    expect(callback).toHaveBeenCalledTimes(1); expect(mocked.put).toHaveBeenCalledTimes(1); expect(providerCommits).toBe(1);
+  });
+
   it('reads a live snapshot without writing', async () => {
     const memory = memoryAdapter(fixture());
     expect((await readState(memory.adapter, OPEN)).participants).toHaveLength(4);

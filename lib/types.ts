@@ -20,6 +20,8 @@ export interface Draw {
   completedAt?: string; finishes?: DrawFinish[];
 }
 export interface EventView {
+  /** Monotonic storage version, used to reject older shared-cache snapshots. */
+  revision?: number;
   writingOpen: boolean; readingOpen: boolean; inboxCount: number; passwordSetupRequired: boolean;
   phase: Phase; opensAt: string; closesAt: string; revealedAt: string | null; expiresAt: string | null;
   stats: { letters: number; participants: number; eligible: number };

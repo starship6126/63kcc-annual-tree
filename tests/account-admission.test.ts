@@ -11,11 +11,13 @@ function memoryAdapter(seed: State = initialState()) {
   const adapter: Adapter = {
     async read() { return { state: structuredClone(stored), etag: String(version) }; },
     async write(state, etag) {
+      // Independent server queues can have provider requests in flight together.
+      await new Promise(resolve => setTimeout(resolve, 2));
       if (etag !== String(version)) { conflicts++; throw new Error('Precondition failed'); }
       stored = structuredClone(state); version++;
     },
   };
-  return { adapter, get state() { return structuredClone(stored); }, get conflicts() { return conflicts; } };
+  return { adapter, fork: (): Adapter => ({ ...adapter }), get state() { return structuredClone(stored); }, get conflicts() { return conflicts; } };
 }
 
 describe('account authentication admission budgets', () => {
@@ -109,7 +111,7 @@ describe('account authentication admission budgets', () => {
     const memory = memoryAdapter();
     const outcomes: string[] = [];
     for (const count of [4, 4, 2]) {
-      outcomes.push(...await Promise.all(Array.from({ length: count }, () => transact(state => recordLoginFailure(state, 'shared-ip', '겨울별', NOW), memory.adapter, NOW))));
+      outcomes.push(...await Promise.all(Array.from({ length: count }, () => transact(state => recordLoginFailure(state, 'shared-ip', '겨울별', NOW), memory.fork(), NOW))));
     }
     expect(outcomes).toEqual(Array(10).fill('invalid'));
     expect(memory.state.attempts).toEqual([{ key: 'account-login:shared-ip:겨울별', count: 10, until: NOW + 15 * MINUTE }]);
@@ -122,7 +124,7 @@ describe('account authentication admission budgets', () => {
     const state = initialState();
     for (let request = 0; request < 298; request++) takeAccountAuthBurst(state, 'shared-ip', NOW);
     const memory = memoryAdapter(state);
-    const outcomes = await Promise.all(Array.from({ length: 4 }, () => transact(latest => takeAccountAuthBurst(latest, 'shared-ip', NOW), memory.adapter, NOW)));
+    const outcomes = await Promise.all(Array.from({ length: 4 }, () => transact(latest => takeAccountAuthBurst(latest, 'shared-ip', NOW), memory.fork(), NOW)));
     expect(outcomes.filter(Boolean)).toHaveLength(2); expect(outcomes.filter(value => !value)).toHaveLength(2);
     expect(memory.state.attempts).toEqual([{ key: 'account:shared-ip:burst', count: 300, until: NOW + MINUTE }]);
     expect(memory.state.revision).toBe(4); expect(memory.conflicts).toBeGreaterThan(0);

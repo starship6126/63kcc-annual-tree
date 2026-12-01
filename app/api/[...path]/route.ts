@@ -70,12 +70,20 @@ async function handleGet(req: NextRequest, path: string[]) {
   if (path[0] === 'admin' && path[1] === 'codes') removedCodeAdmission();
   if (joined === 'admin/private/letters') privateAdmin(req);
   let state = await readState();
-  if ((joined === 'event' || joined === 'admin') && isDrawDue(state)) {
+  if ((joined === 'tree' || joined === 'event' || joined === 'admin') && isDrawDue(state)) {
     state = await transact(latest => {
       // A concurrent erase or another finisher must win over this stale read.
       if (!latest.expired && isDrawDue(latest)) finishDraw(latest);
       return latest;
     });
+  }
+  if (joined === 'tree') {
+    // Only the anonymous visual projection may be shared between attendees.
+    // Account state and all letter bodies continue through uncached endpoints.
+    return NextResponse.json(eventView(state, null, false), { headers: {
+      'Cache-Control': 'public, max-age=0, must-revalidate',
+      'Vercel-CDN-Cache-Control': 'public, s-maxage=10',
+    } });
   }
   const identity = identities(req);
   if (joined === 'event') return json(eventView(state, resolvedMemberId(state, req), identity.isAdmin));

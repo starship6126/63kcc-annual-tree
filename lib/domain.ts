@@ -299,7 +299,7 @@ export function eventView(state: State, memberId: string | null, isAdmin: boolea
   const inboxCount = currentMember ? state.letters.filter(l => !l.hidden && l.recipientId === currentMember.id).length : 0;
   const nicknames = new Map(state.participants.map(p => [p.id, p.nickname]));
   const slots = alive ? treeSlots(state).slots : new Map<StoredLetter, number>();
-  return { phase: currentPhase, writingOpen: isWritingOpen(state), readingOpen: isReadingOpen(state), opensAt: OPENS_AT, closesAt: CLOSES_AT, revealedAt: state.revealedAt,
+  return { revision: state.revision, phase: currentPhase, writingOpen: isWritingOpen(state), readingOpen: isReadingOpen(state), opensAt: OPENS_AT, closesAt: CLOSES_AT, revealedAt: state.revealedAt,
     expiresAt: null, inboxCount, passwordSetupRequired: Boolean(currentMember && !currentMember.passwordHash),
     stats: { letters: letters.length, participants: alive ? state.participants.length : 0, eligible: alive ? eligibleTickets(state).length : 0 },
     ornaments: letters.map(l => {

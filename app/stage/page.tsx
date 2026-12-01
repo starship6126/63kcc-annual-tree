@@ -8,6 +8,7 @@ import { ornamentPosition } from '../../lib/ornament-layout';
 import { getOrnamentTreePage, getOrnamentTreePageIndex, ORNAMENTS_PER_TREE } from '../../lib/tree-pages';
 import { getPresentationLimits, paginateLetter, shouldAutoPresentDraw } from '../../lib/presentation';
 import { api, ApiError } from '../../components/api';
+import { fetchPublicTree, isCurrentPublicRead, POLL_INTERVALS, PUBLIC_TREE_HOLD_MS, publicPollAllowed, publicTreeUpdate } from '../../components/public-tree-client';
 import { Modal, OrnamentIcon } from '../../components/ui';
 import DrawScreen from '../../components/DrawScreen';
 import StageAtmosphere from '../../components/StageAtmosphere';
@@ -63,6 +64,11 @@ export default function StagePage() {
   const visibleLetterIds = useRef(new Set<string>());
   const eventRequest = useRef(0);
   const eventApplied = useRef(0);
+  const personalPending = useRef(0);
+  const publicAuthority = useRef(0);
+  const publicRequest = useRef(0);
+  const publicApplied = useRef(0);
+  const publicHoldUntil = useRef(0);
   const mounted = useRef(false);
   const viewRef = useRef<EventView | null>(null);
   const authGeneration = useRef(0);
@@ -83,13 +89,27 @@ export default function StagePage() {
     setEvent(previous => previous ? expiredEvent(previous) : previous);
   }, []);
 
-  const load = useCallback(async () => {
-    const request = ++eventRequest.current;
+  const load = useCallback(async function loadView(publicOnly = false): Promise<EventView | null> {
+    if (publicOnly && !publicPollAllowed(Date.now(), publicHoldUntil.current, personalPending.current)) return null;
+    const request = publicOnly ? ++publicRequest.current : ++eventRequest.current;
     const generation = authGeneration.current;
+    if (!publicOnly) { personalPending.current += 1; publicAuthority.current += 1; publicHoldUntil.current = Date.now() + PUBLIC_TREE_HOLD_MS; }
+    const started = { generation, authority: publicAuthority.current, sequence: request };
     try {
-      const next = await api<EventView>('/api/event');
-      if (!mounted.current || generation !== authGeneration.current || request < eventApplied.current) return null;
-      eventApplied.current = request;
+      let next = publicOnly ? await fetchPublicTree() : await api<EventView>('/api/event');
+      if (!mounted.current || generation !== authGeneration.current) return null;
+      if (publicOnly) {
+        if (!isCurrentPublicRead(started, { generation: authGeneration.current, authority: publicAuthority.current, applied: publicApplied.current })) return null;
+        publicApplied.current = request;
+        const update = publicTreeUpdate(viewRef.current, next, Date.now(), publicHoldUntil.current);
+        if (update.kind === 'confirm') { void loadView(); return null; }
+        if (update.kind !== 'merge') return null;
+        next = update.view;
+      } else {
+        if (request < eventApplied.current) return null;
+        eventApplied.current = request;
+        publicAuthority.current += 1; publicHoldUntil.current = Date.now() + PUBLIC_TREE_HOLD_MS;
+      }
       expiryRef.current = next.expiresAt ?? expiryRef.current;
       if (next.phase === 'expired' || isExpired()) {
         viewRef.current = expiredEvent(next); setEvent(expiredEvent(next)); expire(); return null;
@@ -119,17 +139,19 @@ export default function StagePage() {
         }
         drawSeenRef.current = { hasLoaded: true, previousDrawnAt: drawnAt };
       }
-      setError('');
+      if (!publicOnly) setError('');
       return next;
     }
-    catch (err) { if (mounted.current && generation === authGeneration.current && request >= eventApplied.current) setError(err instanceof Error ? err.message : '트리 소식을 불러오지 못했어요.'); return null; }
+    catch (err) { if (!publicOnly && mounted.current && generation === authGeneration.current && request >= eventApplied.current) setError(err instanceof Error ? err.message : '트리 소식을 불러오지 못했어요.'); return null; }
+    finally { if (!publicOnly) personalPending.current -= 1; }
   }, [expire, isExpired]);
   useEffect(() => {
     void load();
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, 4000);
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, POLL_INTERVALS.personal);
+    const publicTimer = setInterval(() => { if (document.visibilityState === 'visible') void load(true); }, POLL_INTERVALS.publicTree);
     const refresh = () => { void load(); };
     window.addEventListener('focus', refresh);
-    return () => { clearInterval(timer); window.removeEventListener('focus', refresh); };
+    return () => { clearInterval(timer); clearInterval(publicTimer); window.removeEventListener('focus', refresh); };
   }, [load]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -165,7 +187,7 @@ export default function StagePage() {
         setLettersError(err instanceof Error ? err.message : '전체편지를 불러오지 못했어요. 진행자 로그인을 확인해주세요.');
       }
     };
-    void fetchLetters(); const timer = setInterval(() => void fetchLetters(), 10000);
+    void fetchLetters(); const timer = setInterval(() => { if (document.visibilityState === 'visible') void fetchLetters(); }, POLL_INTERVALS.stageLetters);
     return () => { active = false; clearInterval(timer); };
   }, [event?.readingOpen, event?.isAdmin, Boolean(event?.me), expire, isExpired]);
   useEffect(() => { if (event?.phase === 'expired') expire(); }, [event?.phase, expire]);

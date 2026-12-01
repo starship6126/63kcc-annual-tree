@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowUpRight, Check, Download, Eye, EyeOff, KeyRound, LockKe
 import type { Draw, EventView, Letter } from '../../lib/types';
 import { drawTicketName } from '../../lib/draw-identity';
 import { api, ApiError } from '../../components/api';
+import { POLL_INTERVALS } from '../../components/public-tree-client';
 import { Modal, OrnamentIcon } from '../../components/ui';
 import DrawScreen from '../../components/DrawScreen';
 import { demoDraw } from '../../components/demo-draw';
@@ -185,7 +186,7 @@ export default function AdminPage() {
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     if (!view) return;
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, 15000);
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, POLL_INTERVALS.admin);
     const focus = () => { void load(); };
     window.addEventListener('focus', focus);
     return () => { clearInterval(timer); window.removeEventListener('focus', focus); };
@@ -194,7 +195,7 @@ export default function AdminPage() {
   useEffect(() => {
     if (!privateOpen) return;
     void loadPrivateLetters();
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') void loadPrivateLetters(); }, 15000);
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void loadPrivateLetters(); }, POLL_INTERVALS.admin);
     const focus = () => { void loadPrivateLetters(); };
     window.addEventListener('focus', focus);
     return () => { clearInterval(timer); window.removeEventListener('focus', focus); };
