@@ -92,11 +92,12 @@
   isolation: isolate;
 }
 .stage-tv .stage-ornament { pointer-events: auto; }
+.stage-tv .stage-ornament:disabled { opacity: 1; cursor: default; }
 .stage-tv .stage-ornaments {
-  /* Calibrate only this wide painting; ornament shapes keep their own ratio. */
-  inset: 1.54% 0 auto;
+  /* Map the shared 26–80% rows onto this photograph's 20–82% branches. */
+  inset: -9.851852% 0 auto;
   width: 100%;
-  height: 101.6%;
+  height: 114.814815%;
   aspect-ratio: auto;
   transform: none;
 }
@@ -115,7 +116,7 @@
   overscroll-behavior: contain;
   pointer-events: none;
 }
-.stage-info-panel { grid-area: info; }
+.stage-info-panel { grid-area: info; padding-bottom: 24vh; }
 .stage-qr-panel { grid-area: qr; padding-bottom: 112px; }
 .stage-info-copy,
 .stage-join-copy {
@@ -138,10 +139,10 @@
 }
 .stage-join-panel h1 {
   color: var(--text);
-  font-family: 'Gowun Batang', serif;
-  font-size: clamp(18px, 3.2vmin, 64px);
-  font-weight: 400;
-  letter-spacing: -.03em;
+  font-family: 'Noto Sans KR', sans-serif;
+  font-size: clamp(24px, min(6.4vmin, 3.3vw), 86px);
+  font-weight: 700;
+  letter-spacing: -.035em;
   line-height: 1.2;
 }
 .stage-event-brand {
@@ -151,10 +152,11 @@
   gap: clamp(10px, 1.6vmin, 28px);
   min-width: 0;
 }
+.stage-event-kicker { display: inline-flex; align-items: center; gap: clamp(8px, 1vmin, 16px); color: var(--text); font-size: clamp(12px, 1.7vmin, 28px); font-weight: 500; line-height: 1.4; white-space: nowrap; }
 .stage-kcc-mark {
   display: block;
   flex-shrink: 0;
-  width: clamp(44px, 6vmin, 112px);
+  width: clamp(24px, 2.8vmin, 44px);
   padding: clamp(3px, .45vmin, 8px);
   border-radius: 3px;
   background: #fff;
@@ -176,8 +178,8 @@
 }
 .stage-letter-total strong {
   color: var(--text);
-  font-size: clamp(28px, 5.5vmin, 104px);
-  font-weight: 400;
+  font-size: clamp(14px, 2vmin, 32px);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 .stage-letter-total span,
@@ -187,6 +189,7 @@
   line-height: 1.5;
 }
 .stage-event-time { font-variant-numeric: tabular-nums; }
+.stage-event-caption { color: var(--text); font-size: clamp(14px, 2vmin, 32px); font-weight: 400; line-height: 1.5; }
 .stage-join-action {
   display: flex;
   flex-direction: column;
@@ -359,7 +362,6 @@
   will-change: transform;
 }
 .stage-sleigh-image { width: 100%; height: auto; opacity: 1; filter: drop-shadow(0 0 2px rgba(248,224,176,.5)); animation: stageSleighFloat 12s ease-in-out -3s infinite; }
-.stage-tree-top-star { position: absolute; top: 18.2%; left: 50%; z-index: 5; width: 7%; height: auto; overflow: visible; transform: translate(-50%, -90%); filter: drop-shadow(0 0 7px rgba(244,205,100,.28)); pointer-events: none; }
 .stage-floating-tools { position: absolute; top: var(--stage-safe); right: var(--stage-safe); left: var(--stage-safe); z-index: 5; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
 .stage-floating-icon { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 10px; border: 0; border-radius: 8px; background: rgba(5,13,25,.2); color: var(--text-secondary); pointer-events: auto; }
 .stage-floating-icon:hover { background: rgba(244,236,222,.08); color: var(--text); }
@@ -381,10 +383,11 @@
   .stage-info-copy { gap: 6px; }
   .stage-event-brand { gap: 6px; }
   .stage-kcc-mark { width: clamp(28px, 5vmin, 64px); }
-  .stage-join-panel h1 { font-size: clamp(16px, 3.2vmin, 40px); }
-  .stage-letter-total strong { font-size: clamp(22px, 4.5vmin, 56px); }
+  .stage-join-panel h1 { font-size: 24px; }
+  .stage-letter-total strong { font-size: 14px; }
+  .stage-event-caption { font-size: 12px; }
   .stage-letter-total span, .stage-event-time { font-size: 12px; }
-  .stage-info-panel { padding-top: 48px; }
+  .stage-info-panel { padding-top: 48px; padding-bottom: 0; }
   .stage-qr-panel { padding-top: 48px; padding-bottom: 0; }
   .stage-floating-actions { left: var(--stage-safe); right: var(--stage-safe); max-width: none; justify-content: center; flex-wrap: nowrap; }
   .stage-qr-panel { justify-items: end; text-align: right; }

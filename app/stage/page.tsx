@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Expand } from 'lucide-react';
 import type { Draw, EventView, Letter } from '../../lib/types';
@@ -11,10 +11,23 @@ import { Modal, OrnamentIcon } from '../../components/ui';
 import { demoDraw } from '../../components/demo-draw';
 import DrawScreen from '../../components/DrawScreen';
 import StageAtmosphere from '../../components/StageAtmosphere';
+import StageOrnament from '../../components/StageOrnament';
 import StageMusic from '../../components/StageMusic';
 import './stage.css';
 
 const expiredEvent = (value: EventView): EventView => ({ ...value, phase: 'expired', writingOpen: false, readingOpen: false, me: null, ornaments: [], draw: null, stats: { letters: 0, participants: 0, eligible: 0 } });
+
+type StageOrnamentStyle = CSSProperties & { '--stage-ornament-scale': number };
+function stageOrnamentPosition(index: number, total: number, id: string): StageOrnamentStyle {
+  const base = ornamentPosition(index, total);
+  let hash = 2166136261;
+  for (let position = 0; position < id.length; position++) hash = Math.imul(hash ^ id.charCodeAt(position), 16777619);
+  const horizontal = ((hash >>> 0) & 1023) / 1023 - .5;
+  const vertical = ((hash >>> 10) & 1023) / 1023 - .5;
+  const variation = ((hash >>> 20) & 1023) / 1023;
+  // Small stable offsets loosen the rows without moving ornaments beyond the branches.
+  return { ...base, left: `${parseFloat(base.left) + horizontal * 1.4}%`, top: `${parseFloat(base.top) + vertical}%`, '--stage-ornament-scale': .85 + variation * .15 };
+}
 
 export default function StagePage() {
   const [event, setEvent] = useState<EventView | null>(null);
@@ -220,19 +233,14 @@ export default function StagePage() {
   const ornaments = event?.readingOpen ? letters : event?.ornaments ?? [];
   return <><StageMusic />{drawView ? <DrawScreen draw={drawView} demo={drawView.drawnAt === 'demo'} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
     <div className="stage-panorama" aria-hidden="true">
-      <img className="stage-panorama-ambience" src="/winter-tree-wide.webp" alt="" width="1920" height="1080" />
-      <img className="stage-panorama-image" src="/winter-tree-wide.webp" alt="" width="1920" height="1080" />
+      <img className="stage-panorama-ambience" src="/winter-tree-stage-photo.webp" alt="" width="1920" height="1080" />
+      <img className="stage-panorama-image" src="/winter-tree-stage-photo.webp" alt="" width="1920" height="1080" />
     </div>
     <StageAtmosphere />
       <section ref={sceneRef} className="stage-scene" aria-label="함께 채워가는 편지 트리">
         <div className="stage-tree-frame" style={treeFrameSize ?? undefined}>
-          <svg className="stage-tree-top-star" viewBox="0 0 100 100" aria-hidden="true" focusable="false">
-            <defs><linearGradient id="stage-top-star-gold" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#fff3ba" /><stop offset=".48" stopColor="#ecc565" /><stop offset="1" stopColor="#bc8738" /></linearGradient></defs>
-            <path d="M50 4 63.6 33 95 37.1 72 59.2 77.7 90.6 50 75.2 22.3 90.6 28 59.2 5 37.1 36.4 33Z" fill="url(#stage-top-star-gold)" stroke="#f8e3a1" strokeWidth="1.2" />
-            <path d="M50 4v47L5 37.1 36.4 33ZM50 51l27.7 39.6L50 75.2 22.3 90.6Z" fill="#fff7d3" opacity=".24" />
-          </svg>
           <div className="stage-ornaments" aria-label="트리의 전체편지 장식">
-            {ornaments.map((letter, index) => <button key={letter.id} className="tree-ornament stage-ornament" style={ornamentPosition(index, ornaments.length)} disabled={!event?.readingOpen} onClick={() => selectLetter(letter.id)} aria-label={event?.readingOpen ? `${index + 1}번째 전체편지 읽기` : '공개를 기다리는 편지 장식'}><OrnamentIcon kind={letter.ornament} /></button>)}
+            {ornaments.map((letter, index) => <button key={letter.id} className="tree-ornament stage-ornament" style={stageOrnamentPosition(index, ornaments.length, letter.id)} disabled={!event?.readingOpen} onClick={() => selectLetter(letter.id)} aria-label={event?.readingOpen ? `${index + 1}번째 전체편지 읽기` : '공개를 기다리는 편지 장식'}><StageOrnament kind={letter.ornament} /></button>)}
           </div>
         </div>
       </section>
@@ -242,9 +250,10 @@ export default function StagePage() {
     </div>
     <div className="stage-workarea">
       <aside className="stage-join-panel stage-info-panel" aria-label="KCC 본부 행사 안내">
-        <div className="stage-info-copy"><div className="stage-event-brand"><span className="stage-kcc-mark"><img src="/kcc-mark.jpg" alt="KCC 본부 마크" width="404" height="440" /></span><h1>63대 KCC 본부<br />애뉴얼파티</h1></div>
-        <p className="stage-letter-total"><strong>{event?.stats.letters ?? 0}</strong><span>장의 편지가 모였어요</span></p>
-        <p className="stage-event-time">2026.12.19</p></div>
+        <div className="stage-info-copy"><div className="stage-event-brand"><div className="stage-event-kicker"><span className="stage-kcc-mark"><img src="/kcc-mark.jpg" alt="KCC 본부 마크" width="404" height="440" /></span><span>63대 KCC 본부</span></div><h1>애뉴얼파티</h1></div>
+        <p className="stage-event-caption">마음을 걸어두는 밤</p>
+        <p className="stage-event-time">2026.12.19</p>
+        <p className="stage-letter-total"><strong>{event?.stats.letters ?? 0}</strong><span>장의 편지</span></p></div>
       </aside>
 
       <aside className="stage-join-panel stage-qr-panel" aria-label="휴대폰 참여 안내">
