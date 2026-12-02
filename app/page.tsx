@@ -16,7 +16,7 @@ import ProfileModal from '../components/ProfileModal';
 import { SceneSnow, useSceneSnow } from '../components/SceneSnow';
 import { getOrnamentTreePage, ORNAMENTS_PER_TREE } from '../lib/tree-pages';
 import './home.css';
-import { Modal, OrnamentIcon, ornamentKinds, ornamentNames } from '../components/ui';
+import { Modal, OrnamentAuthorLabel, OrnamentIcon, ornamentAuthorText, ornamentKinds, ornamentNames } from '../components/ui';
 
 type Panel = 'join' | 'compose' | 'mine' | 'inbox' | 'letter' | 'draw' | 'info' | 'profile' | null;
 
@@ -167,7 +167,9 @@ export default function Home() {
   const inboxCount = isParticipant ? Math.max(0, event?.inboxCount ?? 0) : 0;
   const treePage = getOrnamentTreePage(event?.ornaments ?? [], treeIndex);
   const treePager = { index: treePage.index, totalPages: treePage.totalPages, onChange: setTreeIndex };
-  const selectedNickname = selected?.recipientId === null ? event?.ornaments.find(ornament => ornament.id === selected.id)?.nickname : undefined;
+  const selectedAuthor = selected?.recipientId === null
+    ? ornamentAuthorText(event?.ornaments.find(ornament => ornament.id === selected.id))
+    : selected?.senderVisibility === 'named' ? selected.senderName : undefined;
   const writingOpen = event?.writingOpen ?? false;
   const readingOpen = event?.readingOpen ?? false;
   const passwordSetupRequired = Boolean(isParticipant && event?.passwordSetupRequired && phase !== 'expired');
@@ -272,13 +274,14 @@ export default function Home() {
       <div className="photo-tree-frame" role="group" aria-label="편지 트리"><div className="photo-tree-ornaments">
         {treePage.items.map((ornament, localIndex) => {
           const slot = ornament.slot ?? treePage.slotPage * ORNAMENTS_PER_TREE + localIndex;
-          const label = `${ornament.nickname ? `${ornament.nickname} 님의 ` : ''}${ornamentNames[ornament.ornament]} 편지`;
+          const author = ornamentAuthorText(ornament);
+          const label = `${author ? `${author} 님의 ` : ''}${ornamentNames[ornament.ornament]} 편지`;
           return <button key={ornament.id} type="button" className="tree-ornament photo-tree-ornament"
             style={photoOrnamentPosition(slot % ORNAMENTS_PER_TREE, ORNAMENTS_PER_TREE, ornament.id)}
-            title={ornament.nickname} aria-label={`${label} ${isParticipant ? '열기' : '가입 또는 로그인 후 열기'}`}
+            title={author} aria-label={`${label} ${isParticipant ? '열기' : '가입 또는 로그인 후 열기'}`}
             onClick={() => { void read(ornament.id); }}>
             <StageOrnament kind={ornament.ornament} />
-            {ornament.nickname ? <span className="photo-ornament-label" aria-hidden="true">{ornament.nickname}</span> : null}
+            <OrnamentAuthorLabel author={ornament} className="photo-ornament-label" />
           </button>;
         })}
       </div></div>
@@ -297,9 +300,9 @@ export default function Home() {
     {notice ? <div className="toast" role="status">{notice}</div> : null}
     {passwordSetupRequired && event?.me ? <PasswordSetupModal key={event.me.id} onSuccess={() => finishPasswordSetup(event.me!.id)} onLogout={logout} /> : null}
     {!passwordSetupRequired && panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={finishAuthentication} /> : null}
-    {isParticipant && !passwordSetupRequired && panel === 'compose' ? <ComposeModal editing={editing} canWrite={writingOpen} onClose={() => setPanel(null)} onSuccess={async secret => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : secret ? '비밀편지를 보냈어요.' : '편지를 저장했어요.'); }} /> : null}
+    {event?.me && !passwordSetupRequired && panel === 'compose' ? <ComposeModal me={event.me} editing={editing} canWrite={writingOpen} onClose={() => setPanel(null)} onSuccess={async secret => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : secret ? '비밀편지를 보냈어요.' : '편지를 저장했어요.'); }} /> : null}
     {isParticipant && !passwordSetupRequired && (panel === 'mine' || panel === 'inbox') ? <LettersModal mode={panel} phase={phase} writingOpen={writingOpen} readingOpen={readingOpen} expiresAt={event?.expiresAt ?? null} onClose={() => { privateValidationEpoch.current += 1; setPanel(null); }} onRead={letter => { void read(letter.id, panel === 'mine'); }} onEdit={letter => { setEditing(letter); setPanel('compose'); }} onDeleted={() => { void refresh(); }} /> : null}
-    {isParticipant && !passwordSetupRequired && panel === 'letter' && selected ? <Modal title={selected.recipientId ? '비밀편지' : '전체편지'} onClose={() => { privateValidationEpoch.current += 1; selectedRef.current = null; setSelected(null); setPanel(null); }}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '지정한 수신자에게 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p><span className="letter-signature">{selected.recipientId && selected.senderVisibility === 'named' && selected.senderName ? `마음을 담아, ${selected.senderName}` : selectedNickname ? `마음을 담아, ${selectedNickname}` : '마음을 담아, 익명의 누군가가'}</span></div></Modal> : null}
+    {isParticipant && !passwordSetupRequired && panel === 'letter' && selected ? <Modal title={selected.recipientId ? '비밀편지' : '전체편지'} onClose={() => { privateValidationEpoch.current += 1; selectedRef.current = null; setSelected(null); setPanel(null); }}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '지정한 수신자에게 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p><span className="letter-signature">마음을 담아, {selectedAuthor || '익명의 누군가가'}</span></div></Modal> : null}
     {isParticipant && !passwordSetupRequired && panel === 'info' ? <InfoModal onClose={closeMenuDialog} /> : null}
     {event?.me && !passwordSetupRequired && panel === 'profile' ? <ProfileModal key={event.me.id} me={event.me} drawStarted={Boolean(event.draw)} onClose={closeMenuDialog} onSaved={profileSaved} onRefresh={refresh} /> : null}
   </main>;
@@ -339,7 +342,7 @@ function JoinModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (me
     finally { pending.current = false; if (current()) setBusy(false); }
   }
   return <Modal title={mode === 'signup' ? '가입하기' : '로그인'} onClose={close} dismissible={!busy} className="home-auth-modal">
-    {mode === 'signup' ? <p className="modal-intro">전체편지 장식에는 닉네임이, 럭키드로우에는 실명이 표시돼요.</p> : null}
+    {mode === 'signup' ? <p className="modal-intro">전체편지 장식에는 기본으로 닉네임이 표시돼요. 럭키드로우에는 실명이 표시돼요.</p> : null}
     <form onSubmit={submit} className="form-stack home-auth-form">
       {mode === 'signup' ? <label className="field"><span>실명</span><input ref={firstField} name="realName" value={realName} onChange={e => setRealName(e.target.value)} autoComplete="name" required maxLength={30} placeholder="비밀편지를 받을 이름" /></label> : null}
       <label className="field"><span>닉네임</span><input ref={mode === 'login' ? firstField : undefined} name="nickname" value={nickname} onChange={e => setNickname(e.target.value)} autoComplete="username" required maxLength={20} placeholder="트리에 표시될 닉네임" spellCheck={false} autoCapitalize="none" /></label>
@@ -398,10 +401,12 @@ function PasswordSetupModal({ onSuccess, onLogout }: { onSuccess: () => void | P
   </Modal>;
 }
 
-function ComposeModal({ editing, canWrite, onClose, onSuccess }: { editing: Letter | null; canWrite: boolean; onClose: () => void; onSuccess: (secret: boolean) => void | Promise<void> }) {
+function ComposeModal({ me, editing, canWrite, onClose, onSuccess }: { me: Participant; editing: Letter | null; canWrite: boolean; onClose: () => void; onSuccess: (secret: boolean) => void | Promise<void> }) {
   const [body, setBody] = useState(editing?.body || '');
   const [ornament, setOrnament] = useState<Ornament>(editing?.ornament || 'bauble');
   const [secret, setSecret] = useState(Boolean(editing?.recipientId));
+  const initiallyShowsRealName = editing?.recipientId === null && editing.showRealNameOnTree === true;
+  const [showRealNameOnTree, setShowRealNameOnTree] = useState(initiallyShowsRealName);
   const [senderVisibility, setSenderVisibility] = useState<'anonymous' | 'named'>(editing?.senderVisibility === 'named' ? 'named' : 'anonymous');
   const [recipient, setRecipient] = useState<Person | null>(editing?.recipientId ? { id: editing.recipientId, name: editing.recipientName || '선택된 수신자' } : null);
   const [query, setQuery] = useState('');
@@ -420,7 +425,10 @@ function ComposeModal({ editing, canWrite, onClose, onSuccess }: { editing: Lett
     if (secret && !recipient) { setError('편지를 받을 사람을 선택해주세요.'); return; }
     setBusy(true); setError('');
     try {
-      await api(editing ? `/api/letters/${editing.id}` : '/api/letters', { method: editing ? 'PATCH' : 'POST', body: JSON.stringify({ body: body.trim(), ornament, recipientId: secret ? recipient?.id : null, senderVisibility: secret ? senderVisibility : 'anonymous' }) });
+      const audience = secret ? { recipientId: recipient!.id, senderVisibility } : {
+        recipientId: null, showRealNameOnTree: showRealNameOnTree !== initiallyShowsRealName ? showRealNameOnTree : undefined,
+      };
+      await api(editing ? `/api/letters/${editing.id}` : '/api/letters', { method: editing ? 'PATCH' : 'POST', body: JSON.stringify({ body: body.trim(), ornament, ...audience }) });
       await onSuccess(secret);
     } catch (err) { setError(err instanceof Error ? err.message : '편지를 저장하지 못했어요. 다시 시도해주세요.'); }
     finally { setBusy(false); }
@@ -438,7 +446,12 @@ function ComposeModal({ editing, canWrite, onClose, onSuccess }: { editing: Lett
           <label className={`sender-option ${senderVisibility === 'anonymous' ? 'selected' : ''}`}><input type="radio" name="sender-visibility" value="anonymous" checked={senderVisibility === 'anonymous'} onChange={() => setSenderVisibility('anonymous')} aria-describedby="anonymous-sender-description" /><span><strong>익명 비밀편지</strong><span id="anonymous-sender-description">받는 사람에게 내 이름을 표시하지 않아요.</span></span></label>
           <label className={`sender-option ${senderVisibility === 'named' ? 'selected' : ''}`}><input type="radio" name="sender-visibility" value="named" checked={senderVisibility === 'named'} onChange={() => setSenderVisibility('named')} aria-describedby="named-sender-description" /><span><strong>이름 공개 비밀편지</strong><span id="named-sender-description">지정한 수신자에게 내 실명을 표시해요.</span></span></label>
         </fieldset>
-      </div> : null}
+      </div> : <label className={`sender-option${showRealNameOnTree ? ' selected' : ''}`}>
+        <input type="checkbox" name="showRealNameOnTree" checked={showRealNameOnTree} disabled={!canWrite || busy}
+          onChange={change => setShowRealNameOnTree(change.target.checked)} aria-labelledby="public-name-label" aria-describedby="public-name-preview" />
+        <span><strong id="public-name-label">공개 장식에 실명도 표시</strong>
+          <span id="public-name-preview" aria-live="polite">트리에 보일 이름 · {showRealNameOnTree ? ornamentAuthorText(me) : me.nickname}</span></span>
+      </label>}
       <fieldset className="ornament-picker"><legend>장식 선택</legend><div>{ornamentKinds.map(kind => <button key={kind} type="button" className={ornament === kind ? 'selected' : ''} aria-pressed={ornament === kind} aria-label={ornamentNames[kind]} onClick={() => setOrnament(kind)}><OrnamentIcon kind={kind} /><span className="ornament-picker-label">{ornamentNames[kind]}</span>{ornament === kind ? <Check size={12} className="ornament-check" /> : null}</button>)}</div></fieldset>
       <label className="field letter-field"><span className="sr-only">편지 내용</span><textarea placeholder="전하고 싶은 말을 적어주세요" value={body} onChange={e => setBody(e.target.value)} required maxLength={500} rows={6} disabled={!canWrite} /><span className="character-count">{body.length} / 500</span></label>
       {error ? <p className="error-text" role="alert">{error}</p> : null}
@@ -485,7 +498,7 @@ function LettersModal({ mode, phase, writingOpen, readingOpen, expiresAt, onClos
 function InfoModal({ onClose }: { onClose: () => void }) {
   return <Modal title="편지를 남기는 법" onClose={onClose}><div className="info-list">
     <div><PenLine size={19} /><p><strong>편지를 작성해서 장식을 달아요</strong><span>실명과 닉네임, 비밀번호로 가입한 뒤 편지를 작성해주세요. 작성이 열려 있는 동안 수정하거나 삭제할 수 있어요.</span></p></div>
-    <div><Mail size={19} /><p><strong>전체편지와 비밀편지</strong><span>전체편지 장식에는 닉네임이 표시돼요. 비밀편지는 실명으로 수신자를 찾고, 익명으로 보낼지 내 실명을 표시할지 선택해요.</span></p></div>
+    <div><Mail size={19} /><p><strong>전체편지와 비밀편지</strong><span>전체편지 장식에는 닉네임이 표시되고, 편지마다 실명을 함께 표시할 수 있어요. 비밀편지는 실명으로 수신자를 찾고, 익명으로 보낼지 내 실명을 표시할지 선택해요.</span></p></div>
     <div><Gift size={19} /><p><strong>한 사람, 하나의 행운</strong><span>파티 참가가 체크되고 전체편지가 1통 이상 트리에 남아 있으면 공식 추첨에 공 하나로 참여해요. 가상 추첨은 가입자 누구나 체험할 수 있어요.</span></p></div>
     <div><ShieldCheck size={19} /><p><strong>자료 보관</strong><span>편지는 공개 후 3일간 보관하며 이후 운영진이 삭제해요.</span></p></div>
   </div><button className="btn btn-primary full-width" onClick={onClose}>알겠어요<Check size={16} /></button></Modal>;

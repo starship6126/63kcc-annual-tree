@@ -144,6 +144,69 @@ describe('public ornament nickname metadata', () => {
 });
 
 describe('ornament nickname metadata in actual API responses', () => {
+  it('publishes the current account name only for the public ornament its author selected', async () => {
+    const cookie = attendee();
+    const input = { body: '새해 복 많이 받으세요', ornament: 'bell', recipientId: null };
+    const first = await request('letters', { method: 'POST', cookie, input });
+    const second = await request('letters', { method: 'POST', cookie, input: {
+      ...input, showRealNameOnTree: true, realName: '입력한 이름', authorId: memory.state!.participants[2].id,
+    } });
+    expect(first.status).toBe(201); expect(second.status).toBe(201);
+    const publicId = second.data.letter.id;
+    for (const path of ['tree', 'event']) {
+      expect((await request(path)).data.ornaments).toEqual([
+        { id: first.data.letter.id, ornament: 'bell', slot: 0, nickname: '별명0' },
+        { id: publicId, ornament: 'bell', slot: 1, nickname: '별명0', realName: '실명0' },
+      ]);
+    }
+    const own = await request('letters?mode=mine', { cookie });
+    expect(own.data.letters.find((letter: { id: string }) => letter.id === publicId).showRealNameOnTree).toBe(true);
+    expect(own.data.letters.find((letter: { id: string }) => letter.id === first.data.letter.id).showRealNameOnTree).not.toBe(true);
+    const author = memory.state!.participants[0];
+    Object.assign(author, { nickname: '새별명', realName: '바꾼실명' });
+    const edit = (extra: object, editor = cookie) => request(`letters/${publicId}`, { method: 'PATCH', cookie: editor, input: { ...input, ...extra } });
+    expect((await edit({ body: '본문 수정' })).status).toBe(200);
+    expect((await edit({ showRealNameOnTree: false }, attendee(1))).status).toBe(404);
+    expect((await request('tree')).data.ornaments[1]).toEqual({ id: publicId, ornament: 'bell', slot: 1, nickname: '새별명', realName: '바꾼실명' });
+    expect((await edit({ showRealNameOnTree: false })).status).toBe(200);
+    expect((await edit({ body: '다른 창에서 본문 수정' })).status).toBe(200);
+    const tree = await request('tree');
+    expect(tree.data.ornaments[1]).toEqual({ id: publicId, ornament: 'bell', slot: 1, nickname: '새별명' });
+    expect(JSON.stringify(tree.data)).not.toContain('바꾼실명');
+  });
+
+  it('keeps a public ornament choice separate from a private letter’s sender setting in both directions', async () => {
+    const cookie = attendee();
+    const fields = { body: '서로 다른 이름 공개 설정', ornament: 'bell' };
+    const created = await request('letters', { method: 'POST', cookie, input: { ...fields, showRealNameOnTree: true } });
+    const id = created.data.letter.id;
+    expect((await request(`letters/${id}`, { method: 'PATCH', cookie, input: {
+      ...fields, recipientId: memory.state!.participants[1].id, senderVisibility: 'named', showRealNameOnTree: true,
+    } })).status).toBe(200);
+    expect((await request('tree')).data.ornaments).toEqual([]);
+    const secret = (await request('letters?mode=mine', { cookie })).data.letters[0];
+    expect(secret.id).not.toBe(id); expect(secret).not.toHaveProperty('showRealNameOnTree');
+    expect(secret).toMatchObject({ senderVisibility: 'named', senderName: '실명0' });
+    expect((await request(`letters/${secret.id}`, { method: 'PATCH', cookie, input: { ...fields, recipientId: null, senderVisibility: 'named' } })).status).toBe(200);
+    expect((await request('tree')).data.ornaments[0]).toEqual({ id: secret.id, ornament: 'bell', slot: 0, nickname: '별명0' });
+  });
+
+  it('requires an explicit boolean and omits the real name for hidden, missing-author and malformed stored records', async () => {
+    const cookie = attendee(); const input = { body: '공개 설정 확인', ornament: 'heart' };
+    for (const value of ['true', 1, null]) {
+      expect((await request('letters', { method: 'POST', cookie, input: { ...input, showRealNameOnTree: value } })).status).toBe(400);
+    }
+    expect(memory.state!.letters).toHaveLength(0);
+    const state = memory.state!;
+    const hidden = saveLetter(state, state.participants[1].id, { ...input, showRealNameOnTree: true }); hidden.hidden = true;
+    const orphan = saveLetter(state, state.participants[2].id, { ...input, showRealNameOnTree: true }); state.participants.splice(2, 1);
+    const corrupt = write(state); Object.assign(corrupt, { showRealNameOnTree: 'true' });
+    expect((await request('tree')).data.ornaments).toEqual([
+      { id: orphan.id, ornament: 'heart', slot: 1 },
+      { id: corrupt.id, ornament: 'star', slot: 2, nickname: '별명0' },
+    ]);
+  });
+
   it.each([false, true])('only labels public ornaments in event and embedded admin event when readingOpen=%s', async readingOpen => {
     const state = memory.state!;
     const letters = mixedLetters(state);

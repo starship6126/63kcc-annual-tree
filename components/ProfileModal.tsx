@@ -19,7 +19,7 @@ export default function ProfileModal({ me, drawStarted, onSaved, onClose, onRefr
   const locked = field === 'realName' && drawStarted;
   const realNameHelp = locked
     ? '공식 추첨이 시작되어 실명을 변경할 수 없어요.'
-    : '비밀편지 수신자 검색과 공식 추첨에 쓰이는 이름이에요. 공식 추첨 시작 전까지 수정할 수 있어요.';
+    : '비밀편지 수신자 검색, 공식 추첨, 실명 표시를 켠 장식에 반영돼요. 공식 추첨 시작 전까지 수정할 수 있어요.';
 
   function select(next: Field) {
     if (pending.current || next === field) return;

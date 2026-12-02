@@ -6,6 +6,7 @@ export type SenderVisibility = 'anonymous' | 'named';
 export interface Letter {
   id: string; body: string; ornament: Ornament; recipientId: string | null; recipientName?: string;
   createdAt: string; hidden?: boolean; senderVisibility?: SenderVisibility; senderName?: string;
+  showRealNameOnTree?: boolean;
 }
 export interface Ticket {
   id: string; realName?: string; ornament: Ornament;
@@ -25,6 +26,6 @@ export interface EventView {
   writingOpen: boolean; readingOpen: boolean; inboxCount: number; passwordSetupRequired: boolean;
   phase: Phase; opensAt: string; closesAt: string; revealedAt: string | null; expiresAt: string | null;
   stats: { letters: number; participants: number; eligible: number };
-  ornaments: { id: string; ornament: Ornament; nickname?: string; slot: number }[];
+  ornaments: { id: string; ornament: Ornament; nickname?: string; realName?: string; slot: number }[];
   me: Participant | null; isAdmin: boolean; draw: Draw | null;
 }

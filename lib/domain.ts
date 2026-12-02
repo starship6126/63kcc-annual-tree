@@ -163,8 +163,11 @@ export function letterInput(state: State, input: Record<string, unknown>) {
   if (recipientId !== null && (typeof recipientId !== 'string' || !state.participants.some(p => p.id === recipientId))) throw new AppError(400, '받는 사람을 다시 선택해주세요.');
   if (input.senderVisibility !== undefined && input.senderVisibility !== 'anonymous' && input.senderVisibility !== 'named')
     throw new AppError(400, '보내는 이름의 공개 여부를 선택해주세요.');
+  if (input.showRealNameOnTree !== undefined && typeof input.showRealNameOnTree !== 'boolean')
+    throw new AppError(400, '장식에 실명을 표시할지 선택해주세요.');
   const senderVisibility: SenderVisibility | undefined = recipientId !== null ? input.senderVisibility === 'named' ? 'named' : 'anonymous' : undefined;
-  return { body, ornament: input.ornament as Ornament, recipientId: recipientId as string | null, senderVisibility };
+  const showRealNameOnTree = recipientId === null ? input.showRealNameOnTree : undefined;
+  return { body, ornament: input.ornament as Ornament, recipientId: recipientId as string | null, senderVisibility, showRealNameOnTree };
 }
 export function saveLetter(state: State, memberId: string, input: Record<string, unknown>, id?: string, now = Date.now()): StoredLetter {
   assertWriting(state, now); memberFor(state, memberId);
@@ -174,6 +177,9 @@ export function saveLetter(state: State, memberId: string, input: Record<string,
     if (!old) throw new AppError(404, '편지를 찾을 수 없어요.');
     if (old.hidden) throw new AppError(403, '운영자가 숨긴 편지는 수정할 수 없어요.');
     ensureTreeSlots(state);
+    // A body-only edit keeps this public letter's latest choice, including edits from older clients.
+    if (old.recipientId === null && fields.recipientId === null && fields.showRealNameOnTree === undefined)
+      fields.showRealNameOnTree = old.showRealNameOnTree === true;
     // Public IDs can already be associated with a nickname. A private edit must
     // not keep that public identifier and expose its anonymous sender later.
     if (old.recipientId === null && fields.recipientId !== null) old.id = randomUUID();
@@ -215,6 +221,7 @@ export function safeLetter(letter: StoredLetter, state: State, owner: boolean): 
     }
   }
   if (owner) {
+    if (letter.recipientId === null && letter.showRealNameOnTree === true) value.showRealNameOnTree = true;
     value.recipientId = letter.recipientId; value.recipientName = state.participants.find(p => p.id === letter.recipientId)?.realName; value.hidden = letter.hidden;
   }
   return value;
@@ -305,16 +312,16 @@ export function eventView(state: State, memberId: string | null, isAdmin: boolea
   const letters = alive ? state.letters.filter(l => !l.hidden && l.recipientId === null) : [];
   const currentMember = alive ? state.participants.find(p => p.id === memberId) : undefined;
   const inboxCount = currentMember ? state.letters.filter(l => !l.hidden && l.recipientId === currentMember.id).length : 0;
-  const nicknames = new Map(state.participants.map(p => [p.id, p.nickname]));
+  const authors = new Map(state.participants.map(member => [member.id, member]));
   const slots = alive ? treeSlots(state).slots : new Map<StoredLetter, number>();
   return { revision: state.revision, phase: currentPhase, writingOpen: isWritingOpen(state), readingOpen: isReadingOpen(state), opensAt: OPENS_AT, closesAt: CLOSES_AT, revealedAt: state.revealedAt,
     expiresAt: null, inboxCount, passwordSetupRequired: Boolean(currentMember && !currentMember.passwordHash),
     stats: { letters: letters.length, participants: alive ? state.participants.length : 0, eligible: alive ? eligibleTickets(state).length : 0 },
     ornaments: letters.map(l => {
-      // Public ornaments show registered nicknames. Private letters never enter
-      // this projection, regardless of who is viewing the tree.
-      const nickname = nicknames.get(l.authorId);
-      return { id: l.id, ornament: l.ornament, slot: slots.get(l)!, ...(nickname ? { nickname } : {}) };
+      const author = authors.get(l.authorId);
+      return { id: l.id, ornament: l.ornament, slot: slots.get(l)!,
+        ...(author?.nickname ? { nickname: author.nickname } : {}),
+        ...(l.showRealNameOnTree === true && author?.nickname && author.realName ? { realName: author.realName } : {}) };
     }),
     me: safeMember(currentMember), isAdmin, draw: alive && state.draw ? safeDraw(state, state.draw) : null };
 }
