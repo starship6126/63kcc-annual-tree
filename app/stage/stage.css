@@ -1,4 +1,4 @@
-/* The unedited photograph and its ornament frame share one centered cover scale. */
+/* The weather photographs and their ornament frame share one centered cover scale. */
 .stage-page.stage-tv {
   --stage-safe: clamp(8px, 3vmin, 72px);
   --stage-art-height: max(100vh, 56.25vw);
@@ -31,23 +31,6 @@
   min-width: 0;
   min-height: 0;
   pointer-events: none;
-}
-.stage-panorama {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  overflow: clip;
-  pointer-events: none;
-}
-.stage-panorama-image {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: calc(var(--stage-art-height) * 16 / 9);
-  height: var(--stage-art-height);
-  max-width: none;
-  transform: translate(-50%, -50%);
 }
 .stage-tv .stage-scene {
   position: absolute;

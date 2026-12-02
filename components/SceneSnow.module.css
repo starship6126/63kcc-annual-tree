@@ -1,3 +1,31 @@
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.backdrop img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+.fade {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 3s linear, visibility 0s linear 3s;
+}
+
+.fade[data-active="true"] {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
 .snow {
   position: absolute;
   inset: 0;

@@ -45,8 +45,20 @@ const flakes = Array.from({ length: 32 }, (_, index) => ({
 }) as CSSProperties);
 
 export function SceneSnow({ enabled }: { enabled: boolean }) {
-  if (!enabled) return null;
-  return <div className={styles.snow} data-scene-snow aria-hidden="true">
-    {flakes.map((style, index) => <span key={index} className={styles.flake} style={style} />)}
-  </div>;
+  const [snowPhotoReady, setSnowPhotoReady] = useState(false);
+  // A cached photo can finish loading before React attaches the load handler.
+  const checkSnowPhoto = useCallback((image: HTMLImageElement | null) => {
+    if (image?.complete && image.naturalWidth > 0) setSnowPhotoReady(true);
+  }, []);
+  const showSnow = enabled && snowPhotoReady;
+
+  return <>
+    <div className={styles.backdrop} aria-hidden="true">
+      <img src="/annual-tree-clear.webp" alt="" width="1672" height="941" fetchPriority="high" />
+      <img ref={checkSnowPhoto} className={styles.fade} data-active={showSnow} src="/annual-tree-snow.webp" alt="" width="1672" height="941" onLoad={() => setSnowPhotoReady(true)} />
+    </div>
+    <div className={`${styles.snow} ${styles.fade}`} data-active={showSnow} data-scene-snow aria-hidden="true">
+      {flakes.map((style, index) => <span key={index} className={styles.flake} style={style} />)}
+    </div>
+  </>;
 }

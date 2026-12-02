@@ -247,7 +247,6 @@ export default function Home() {
     </header>
 
     <section className="winter-scene" id="main-content" aria-labelledby="event-title">
-      <div className="scene-art" aria-hidden="true"><img src="/winter-tree-stage-photo.webp" alt="" width="2560" height="1440" fetchPriority="high" /></div>
       <StageAtmosphere />
       <div className="scene-shade" aria-hidden="true" />
       <SceneSnow enabled={snow} />

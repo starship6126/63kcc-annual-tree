@@ -376,9 +376,6 @@ export default function StagePage() {
       <button data-draw-trigger className="stage-plain-button" aria-busy={busy} disabled={busy || expired || !event} title={!event ? '참여자 정보를 불러오고 있어요.' : undefined} onClick={() => void startDraw()}>{busy ? '추첨 준비 중…' : !event ? '추첨 정보 불러오는 중…' : '럭키드로우'}</button>
       <button type="button" data-stage-fullscreen onClick={() => void fullscreen()} aria-label="전체화면 전환"><Expand /><span>전체화면</span></button>
     </> : null}</StageMusic>{drawView ? <DrawScreen draw={drawView} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
-    <div className="stage-panorama" aria-hidden="true">
-      <img className="stage-panorama-image" src="/winter-tree-stage-photo.webp" alt="" width="1920" height="1080" />
-    </div>
     <StageAtmosphere />
     <SceneSnow enabled={snow} />
       <section ref={sceneRef} className="stage-scene" aria-label="함께 채워가는 편지 트리">
