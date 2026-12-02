@@ -48,7 +48,9 @@
 .photo-home.home-page .write-button:hover:not(:disabled) { border-color: rgba(244,236,222,.4); background: rgba(10,34,36,.92); transform: none; }
 .photo-home.home-page .reveal-note { display: flex; justify-content: center; align-items: flex-start; gap: 6px; margin: 0; color: #bdc8c1; font-size: 11px; line-height: 1.6; text-align: center; }
 .photo-home.home-page .connection-note { color: #edc0b7; font-size: 12px; line-height: 1.5; pointer-events: auto; }
-.photo-home.home-page .entry-action { position: absolute; top: 68%; right: auto; bottom: auto; left: 50%; z-index: 4; display: flex; flex-direction: column; align-items: center; gap: 12px; width: min(280px, calc(100% - 40px)); margin: 0; transform: translate(-50%, -50%); }
+.photo-home.home-page .entry-action { position: absolute; top: auto; right: 5%; bottom: max(20px, env(safe-area-inset-bottom)); left: auto; z-index: 4; display: flex; flex-direction: column; align-items: center; gap: 12px; width: min(280px, calc(100% - 40px)); margin: 0; transform: none; }
+.entry-tree-pager { border: 1px solid rgba(244,236,222,.25); border-radius: 8px; background: rgba(4,18,20,.78); }
+.entry-tree-pager button { background: transparent; color: #f4ecde; }
 .photo-home.home-page .participate-button { display: inline-flex; align-items: center; justify-content: center; gap: 20px; width: 200px; min-height: 52px; padding: 12px 20px; border: 1px solid rgba(244,236,222,.25); border-radius: 10px; background: rgba(4,18,20,.78); color: #f4ecde; font-size: 15px; font-weight: 500; line-height: 1.5; box-shadow: 0 2px 12px rgba(0,0,0,.12); }
 .photo-home.home-page .participate-button:hover:not(:disabled) { border-color: rgba(244,236,222,.4); background: rgba(10,34,36,.92); transform: none; }
 .photo-home.home-page .participate-button:active:not(:disabled), .photo-home.home-page .write-button:active:not(:disabled) { background: #0c2527; }
@@ -73,7 +75,7 @@
   .photo-home.home-page .heart-count { font-size: 11px; }
   .photo-home.home-page .heart-count strong { font-size: 14px; }
   .photo-home.home-page .reveal-note { display: none; }
-  .photo-home.home-page .entry-action { top: 68%; }
+  .photo-home.home-page .entry-action { right: auto; left: 50%; transform: translateX(-50%); }
 }
 @media (max-height: 480px) and (min-aspect-ratio: 4 / 5) {
   .photo-home.home-page .hero-heading { top: 84px; }

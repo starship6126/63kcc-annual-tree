@@ -11,7 +11,7 @@ import { demoTickets } from '../components/demo-draw';
 import { photoOrnamentPosition } from '../components/photo-ornament-layout';
 import StageOrnament from '../components/StageOrnament';
 import StageAtmosphere from '../components/StageAtmosphere';
-import HomeSceneMenu from '../components/HomeSceneMenu';
+import HomeSceneMenu, { TreePager } from '../components/HomeSceneMenu';
 import { SceneSnow, useSceneSnow } from '../components/SceneSnow';
 import { getOrnamentTreePage, ORNAMENTS_PER_TREE } from '../lib/tree-pages';
 import './home.css';
@@ -165,6 +165,7 @@ export default function Home() {
   const isParticipant = Boolean(event?.me);
   const inboxCount = isParticipant ? Math.max(0, event?.inboxCount ?? 0) : 0;
   const treePage = getOrnamentTreePage(event?.ornaments ?? [], treeIndex);
+  const treePager = { index: treePage.index, totalPages: treePage.totalPages, onChange: setTreeIndex };
   const selectedNickname = selected?.recipientId === null ? event?.ornaments.find(ornament => ornament.id === selected.id)?.nickname : undefined;
   const writingOpen = event?.writingOpen ?? false;
   const readingOpen = event?.readingOpen ?? false;
@@ -244,6 +245,7 @@ export default function Home() {
         <button className="inbox-nav" onClick={() => open('inbox')} aria-label={`받은 편지 ${inboxCount}개`}><LockKeyhole size={16} /><span>받은 편지</span>{inboxCount > 0 ? <span className="inbox-count" data-inbox-count={inboxCount} aria-hidden="true">{inboxCount}</span> : null}</button>
       </nav>
       <button className="header-join" aria-label={`${event?.me?.nickname} 계정에서 나가기`} onClick={() => { void logout(); }}><span>{event?.me?.nickname}</span><LogOut size={14} /></button></> : null}
+      {!isParticipant && treePage.totalPages > 1 ? <div className="entry-tree-pager"><TreePager {...treePager} /></div> : null}
     </header>
 
     <section className="winter-scene" id="main-content" aria-labelledby="event-title">
@@ -254,23 +256,31 @@ export default function Home() {
         <p className="event-host">63대 KCC 본부</p>
         <h1 id="event-title">애뉴얼파티</h1>
       </div>
-      {isParticipant ? <>
-        <div className="photo-tree-frame" aria-label="편지 트리"><div className="photo-tree-ornaments">
-          {treePage.items.map((ornament, localIndex) => <button key={ornament.id} className="tree-ornament photo-tree-ornament" style={photoOrnamentPosition((ornament.slot ?? treePage.slotPage * ORNAMENTS_PER_TREE + localIndex) % ORNAMENTS_PER_TREE, ORNAMENTS_PER_TREE, ornament.id)} title={ornament.nickname} onClick={() => { void read(ornament.id); }} aria-label={`${ornament.nickname ? `${ornament.nickname} 님의 ` : ''}${ornamentNames[ornament.ornament]} 편지 열기`}><StageOrnament kind={ornament.ornament} />{ornament.nickname ? <span className="photo-ornament-label" aria-hidden="true">{ornament.nickname}</span> : null}</button>)}
-        </div></div>
-        <div className="hero-bottom">
-          <div className="heart-count">{event ? <><strong>{event.stats.letters}</strong>개의 장식</> : '편지를 모으고 있어요'}</div>
-          <button className="write-button" onClick={() => open('compose')} disabled={phase === 'expired'}><PenLine size={18} />{phase === 'expired' ? '편지함이 닫혔어요' : '편지 쓰기'}<ArrowRight size={18} /></button>
-          {error ? <p className="connection-note" role="status">{error}<button onClick={() => { void refresh(); }}>다시 연결</button></p> : null}
-        </div>
-      </> : <div className="entry-action">
+      <div className="photo-tree-frame" role="group" aria-label="편지 트리"><div className="photo-tree-ornaments">
+        {treePage.items.map((ornament, localIndex) => {
+          const slot = ornament.slot ?? treePage.slotPage * ORNAMENTS_PER_TREE + localIndex;
+          const label = `${ornament.nickname ? `${ornament.nickname} 님의 ` : ''}${ornamentNames[ornament.ornament]} 편지`;
+          return <button key={ornament.id} type="button" className="tree-ornament photo-tree-ornament"
+            style={photoOrnamentPosition(slot % ORNAMENTS_PER_TREE, ORNAMENTS_PER_TREE, ornament.id)}
+            title={ornament.nickname} aria-label={`${label} ${isParticipant ? '열기' : '가입 또는 로그인 후 열기'}`}
+            onClick={() => { void read(ornament.id); }}>
+            <StageOrnament kind={ornament.ornament} />
+            {ornament.nickname ? <span className="photo-ornament-label" aria-hidden="true">{ornament.nickname}</span> : null}
+          </button>;
+        })}
+      </div></div>
+      {isParticipant ? <div className="hero-bottom">
+        <div className="heart-count">{event ? <><strong>{event.stats.letters}</strong>개의 장식</> : '편지를 모으고 있어요'}</div>
+        <button className="write-button" onClick={() => open('compose')} disabled={phase === 'expired'}><PenLine size={18} />{phase === 'expired' ? '편지함이 닫혔어요' : '편지 쓰기'}<ArrowRight size={18} /></button>
+        {error ? <p className="connection-note" role="status">{error}<button onClick={() => { void refresh(); }}>다시 연결</button></p> : null}
+      </div> : <div className="entry-action">
         <button className="participate-button" onClick={() => setPanel('join')} disabled={phase === 'expired'}>참여하기<ArrowRight size={18} /></button>
         {phase === 'expired' ? <p className="entry-note">편지 열람이 종료됐어요</p> : null}
         {error ? <p className="entry-note entry-error" role="status">{error}</p> : null}
       </div>}
     </section>
 
-    {isParticipant ? <HomeSceneMenu onLocalDraw={startLocalDemo} onActualDraw={event?.draw ? () => setPanel('draw') : undefined} onNotice={setNotice} snow={snow} onSnowChange={setSnow} onInfo={() => setPanel('info')} treePage={{ index: treePage.index, totalPages: treePage.totalPages, onChange: setTreeIndex }} /> : null}
+    {isParticipant ? <HomeSceneMenu onLocalDraw={startLocalDemo} onActualDraw={event?.draw ? () => setPanel('draw') : undefined} onNotice={setNotice} snow={snow} onSnowChange={setSnow} onInfo={() => setPanel('info')} treePage={treePager} /> : null}
     {notice ? <div className="toast" role="status">{notice}</div> : null}
     {passwordSetupRequired && event?.me ? <PasswordSetupModal key={event.me.id} onSuccess={() => finishPasswordSetup(event.me!.id)} onLogout={logout} /> : null}
     {!passwordSetupRequired && panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={finishAuthentication} /> : null}

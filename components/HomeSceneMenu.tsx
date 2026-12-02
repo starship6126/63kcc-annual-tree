@@ -5,10 +5,21 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Expand, Gift, Info, Minimize, MoreHorizontal, Snowflake, Trophy, Tv, X } from 'lucide-react';
 import styles from './HomeSceneMenu.module.css';
 
+type TreePagerProps = { index: number; totalPages: number; onChange: (index: number) => void };
+
+export function TreePager({ index, totalPages, onChange }: TreePagerProps) {
+  if (totalPages <= 1) return null;
+  return <div className={styles.pager} role="group" aria-label="트리 페이지">
+    <button type="button" aria-label="이전 트리" disabled={index === 0} onClick={() => onChange(index - 1)}><ChevronLeft size={20} /></button>
+    <span aria-live="polite">{index + 1} / {totalPages}</span>
+    <button type="button" aria-label="다음 트리" disabled={index === totalPages - 1} onClick={() => onChange(index + 1)}><ChevronRight size={20} /></button>
+  </div>;
+}
+
 export default function HomeSceneMenu({ onLocalDraw, onActualDraw, onNotice, snow, onSnowChange, onInfo, treePage }: {
   onLocalDraw: () => void; onActualDraw?: () => void; onNotice: (message: string) => void;
   snow: boolean; onSnowChange: (enabled: boolean) => void; onInfo: () => void;
-  treePage: { index: number; totalPages: number; onChange: (index: number) => void };
+  treePage: TreePagerProps;
 }) {
   const hasActualDraw = Boolean(onActualDraw);
   const [open, setOpen] = useState(false);
@@ -69,11 +80,7 @@ export default function HomeSceneMenu({ onLocalDraw, onActualDraw, onNotice, sno
 
   return <div className={styles.menu} ref={container} data-home-scene-menu>
     {open ? <nav ref={panel} id={id} className={styles.panel} aria-label="화면 메뉴" style={{ bottom, maxHeight: `calc(100dvh - ${bottom + 16}px)` }}>
-      {treePage.totalPages > 1 ? <div className={styles.pager} role="group" aria-label="트리 페이지">
-        <button type="button" aria-label="이전 트리" disabled={treePage.index === 0} onClick={() => treePage.onChange(treePage.index - 1)}><ChevronLeft size={20} /></button>
-        <span aria-live="polite">{treePage.index + 1} / {treePage.totalPages}</span>
-        <button type="button" aria-label="다음 트리" disabled={treePage.index === treePage.totalPages - 1} onClick={() => treePage.onChange(treePage.index + 1)}><ChevronRight size={20} /></button>
-      </div> : null}
+      <TreePager {...treePage} />
       <button type="button" onClick={() => { setOpen(false); toggle.current?.focus(); onInfo(); }}><Info size={18} /><span>이용 안내</span></button>
       <Link href="/stage" onClick={() => setOpen(false)}><Tv size={18} /><span>TV 버전</span></Link>
       <button type="button" data-draw-trigger title="가상 럭키드로우 체험" onClick={() => { setOpen(false); onLocalDraw(); }}><Gift size={18} /><span>럭키드로우</span></button>
