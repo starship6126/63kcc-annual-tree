@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readState, transact } from '@/lib/store';
 import { isLoginBlocked, recordLoginFailure, takeAccountAuthBurst } from '@/lib/admission';
-import { completeLogin, normalizeLoginNickname, passwordInput, passwordSnapshot, setAccountPassword, signupAccount, updateAccountName } from '@/lib/account-auth';
+import { completeLogin, deleteOwnAccount, normalizeLoginNickname, passwordInput, passwordSnapshot, setAccountPassword, signupAccount, updateAccountName } from '@/lib/account-auth';
 import { hashPassword, verifyPassword } from '@/lib/passwords';
 import { participantCsv } from '@/lib/participant-csv';
 import { AppError, assertAlive, deleteManagedLetter, drawWinners, eraseEvent, eventView, finishDraw, getLetter, isDrawDue, isReadingOpen, listLetters, memberForSession, memberSessionSubject, resolveMemberSession, removeLetter, removeParticipant, reveal, safeDraw, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle, type Member, type State } from '@/lib/domain';
@@ -57,6 +57,28 @@ async function limit(req: NextRequest, namespace: string, requireAlive = false) 
 async function limitAccountBurst(req: NextRequest) {
   const allowed = await transact(state => { assertAlive(state); return takeAccountAuthBurst(state, limitKey(req, 'account-auth')); });
   if (!allowed) throw new AppError(429, '잠시 후 다시 시도해주세요.');
+}
+async function verifyCurrentPassword(req: NextRequest, value: unknown) {
+  const current = await readState();
+  const account = member(req, current);
+  if (!account.passwordHash) throw new AppError(409, '먼저 비밀번호를 설정해주세요.');
+  if (typeof value !== 'string' || !value.length || value.length > 1024) throw new AppError(400, '현재 비밀번호를 입력해주세요.');
+  const attemptKey = limitKey(req, 'change-password');
+  if (isLoginBlocked(current, attemptKey, account.id)) throw new AppError(429, '잠시 후 다시 시도해주세요.');
+  await limitAccountBurst(req);
+  if (!await verifyPassword(value, account.passwordHash)) {
+    const failure = await transact(state => recordLoginFailure(state, attemptKey, member(req, state).id));
+    if (failure === 'throttled') throw new AppError(429, '잠시 후 다시 시도해주세요.');
+    throw new AppError(403, '현재 비밀번호가 맞지 않아요.');
+  }
+  return { account, attemptKey };
+}
+function verifiedMember(req: NextRequest, state: State, proof: Awaited<ReturnType<typeof verifyCurrentPassword>>) {
+  const current = member(req, state);
+  if (current.id !== proof.account.id || current.passwordHash !== proof.account.passwordHash || current.sessionToken !== proof.account.sessionToken)
+    throw new AppError(409, '계정 정보가 변경되었어요. 다시 시도해주세요.');
+  if (isLoginBlocked(state, proof.attemptKey, current.id)) throw new AppError(429, '잠시 후 다시 시도해주세요.');
+  return current;
 }
 async function handleGet(req: NextRequest, path: string[]) {
   const joined = path.join('/');
@@ -171,31 +193,29 @@ async function handleWrite(req: NextRequest, path: string[]) {
     const updated = await transact(state => updateAccountName(state, member(req, state), field, input[field]));
     return json({ me: safeMember(updated) });
   }
-  if ((req.method === 'POST' || req.method === 'PATCH') && joined === 'auth/password') {
+  if (req.method === 'DELETE' && joined === 'auth/account') {
+    const proof = await verifyCurrentPassword(req, input.currentPassword);
+    const deleted = await transact(state => deleteOwnAccount(state, verifiedMember(req, state, proof)));
+    return setCookie(json(deleted), MEMBER_COOKIE, '', 0);
+  }
+  if (req.method === 'PATCH' && joined === 'auth/password') {
     const password = passwordInput(input);
-    const current = await readState();
-    const account = member(req, current);
-    const changing = req.method === 'PATCH';
-    const attemptKey = limitKey(req, 'change-password');
-    if (changing) {
-      if (!account.passwordHash) throw new AppError(409, '먼저 비밀번호를 설정해주세요.');
-      const proof = input.currentPassword;
-      if (typeof proof !== 'string' || !proof.length || proof.length > 1024) throw new AppError(400, '현재 비밀번호를 입력해주세요.');
-      if (isLoginBlocked(current, attemptKey, account.id)) throw new AppError(429, '잠시 후 다시 시도해주세요.');
-      await limitAccountBurst(req);
-      if (!await verifyPassword(proof, account.passwordHash)) {
-        const failure = await transact(state => recordLoginFailure(state, attemptKey, member(req, state).id));
-        if (failure === 'throttled') throw new AppError(429, '잠시 후 다시 시도해주세요.');
-        throw new AppError(403, '현재 비밀번호가 맞지 않아요.');
-      }
-    } else {
-      if (account.passwordHash) throw new AppError(409, '이미 비밀번호가 설정되어 있어요.');
-      await limitAccountBurst(req);
-    }
+    const proof = await verifyCurrentPassword(req, input.currentPassword);
+    const hash = await hashPassword(password);
+    const updated = await transact(state => {
+      const account = verifiedMember(req, state, proof);
+      return setAccountPassword(state, account.id, proof.account.passwordHash, hash, proof.account.sessionToken);
+    });
+    return memberResponse(updated);
+  }
+  if (req.method === 'POST' && joined === 'auth/password') {
+    const password = passwordInput(input);
+    const account = member(req, await readState());
+    if (account.passwordHash) throw new AppError(409, '이미 비밀번호가 설정되어 있어요.');
+    await limitAccountBurst(req);
     const passwordHash = await hashPassword(password);
     const updated = await transact(state => {
       const latest = member(req, state);
-      if (changing && isLoginBlocked(state, attemptKey, latest.id)) throw new AppError(429, '잠시 후 다시 시도해주세요.');
       return setAccountPassword(state, latest.id, account.passwordHash, passwordHash, account.sessionToken);
     });
     return memberResponse(updated);
@@ -279,7 +299,12 @@ async function handleWrite(req: NextRequest, path: string[]) {
       const result = await transact(state => reveal(state));
       return json(result);
     }
-    if (req.method === 'POST' && joined === 'admin/draw') return json({ draw: await transact(state => safeDraw(state, drawWinners(state))) });
+    if (req.method === 'POST' && joined === 'admin/draw') {
+      const previous = input.previousDrawnAt;
+      if (previous !== undefined && previous !== null && typeof previous !== 'string') throw new AppError(400, '추첨 정보를 다시 확인해주세요.');
+      const draw = await transact(state => safeDraw(state, drawWinners(state, Date.now(), previous)));
+      return json({ draw });
+    }
     if (req.method === 'POST' && joined === 'admin/draw/finish') return json({ draw: await transact(state => safeDraw(state, finishDraw(state))) });
     if (req.method === 'PATCH' && path.length === 3 && path[1] === 'letters') {
       if (typeof input.hidden !== 'boolean') throw new AppError(400, '숨김 상태를 확인해주세요.');

@@ -422,7 +422,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .admin-stats > div > span { color: var(--text-muted); font-size: 12px; line-height: 1.7; }
 .admin-stats strong { color: var(--text); font-size: 24px; font-weight: 500; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .admin-stats strong small { margin-left: 8px; color: var(--text-muted); font-size: 12px; font-weight: 400; }
-.admin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.admin-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
 .admin-card .count-field { width: 88px; }
 .notice-text { display: flex; align-items: flex-start; gap: 8px; margin: 16px 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text-secondary); font-size: 14px; line-height: 1.8; }
 .notice-text svg { flex-shrink: 0; margin-top: 4px; }
@@ -433,8 +433,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .code-list code { padding: 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--ink); color: var(--text-secondary); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; user-select: all; }
 .nickname-list { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 16px; }
 .nickname-list > span { padding: 4px 0; color: var(--text-secondary); font-size: 14px; line-height: 1.7; }
-.winner-names { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 16px 0 24px; }
-.winner-names > span { color: var(--text); font-size: 16px; font-weight: 500; line-height: 1.7; }
 .admin-card > .small-copy { margin: 16px 0; }
 .moderation-card { margin-top: 24px; }
 .moderation-card h2 { margin: 0 0 12px; }

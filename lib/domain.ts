@@ -279,12 +279,17 @@ export function setReadingOpen(state: State, open: boolean, now = Date.now()) {
   if (open) reveal(state, now); else state.readingOpen = false;
   return { writingOpen: isWritingOpen(state), readingOpen: isReadingOpen(state) };
 }
-export function drawWinners(state: State, now = Date.now()): Draw {
+/** A stage click names the round it replaces. A retry against that same round rejoins the new one. */
+export function drawWinners(state: State, now = Date.now(), previousDrawnAt?: string | null): Draw {
   assertAlive(state, now);
-  if (state.draw) return isDrawDue(state, now) ? finishDraw(state, now) : state.draw;
+  const previous = state.draw;
+  if (!previous && typeof previousDrawnAt === 'string') throw new AppError(409, '이전 추첨을 찾을 수 없어요. 다시 시도해주세요.');
+  if (previous && previous.drawnAt !== previousDrawnAt) return isDrawDue(state, now) ? finishDraw(state, now) : previous;
   const entrants = eligibleTickets(state);
   if (entrants.length < 3) throw new AppError(400, '참가가 체크되고 전체편지를 쓴 사람이 3명 이상이어야 추첨할 수 있어요.');
-  state.draw = { entrants, winners: [], drawnAt: new Date(now).toISOString(), seed: randomBytes(16).toString('hex'), engineVersion: 1, status: 'running' };
+  const lastStart = previous ? Date.parse(previous.drawnAt) : NaN;
+  const start = Number.isFinite(lastStart) ? Math.max(now, lastStart + 1) : now;
+  state.draw = { entrants, winners: [], drawnAt: new Date(start).toISOString(), seed: randomBytes(16).toString('hex'), engineVersion: 1, status: 'running' };
   return state.draw;
 }
 export function isDrawDue(state: State, now = Date.now()): boolean {

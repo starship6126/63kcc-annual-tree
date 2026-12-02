@@ -116,8 +116,10 @@ export default function StagePage() {
       } else {
         const previous = viewRef.current;
         if (previous && ((previous.isAdmin && !next.isAdmin) || previous.me?.id !== next.me?.id)) {
+          const needsAdminLogin = busyRef.current && previous.isAdmin && !next.isAdmin;
           authGeneration.current += 1; drawRequest.current += 1; busyRef.current = false;
-          setBusy(false); setAdminLoginOpen(false); setAdminKey(''); setAdminLoginError('');
+          setBusy(false); setAdminLoginOpen(needsAdminLogin); setAdminKey('');
+          setAdminLoginError(needsAdminLogin ? '운영자 인증 후 실제 추첨을 시작할 수 있어요.' : '');
         }
         viewRef.current = next;
         setEvent(next);
@@ -130,7 +132,7 @@ export default function StagePage() {
         if (drawnAt && next.draw) {
           const latestDraw = next.draw;
           setDrawView(previous => previous?.drawnAt === latestDraw.drawnAt ? latestDraw : previous);
-          if (autoPresent && !presentedDraws.current.has(drawnAt)) {
+          if (autoPresent && !busyRef.current && !presentedDraws.current.has(drawnAt)) {
             drawRequest.current += 1; busyRef.current = false;
             setBusy(false); setAdminLoginOpen(false); setAdminKey(''); setAdminLoginError('');
             setSelectedLetterId(null); setLetterPage(0); setDrawView(next.draw);
@@ -192,15 +194,6 @@ export default function StagePage() {
   }, [event?.readingOpen, event?.isAdmin, Boolean(event?.me), expire, isExpired]);
   useEffect(() => { if (event?.phase === 'expired') expire(); }, [event?.phase, expire]);
   useEffect(() => { if (!selectedLetterId) setLetterPage(0); }, [selectedLetterId]);
-  useEffect(() => {
-    // This query is an explicit replay link from the operating screen, not automatic resumption.
-    if (event?.draw && !isExpired() && new URLSearchParams(window.location.search).get('draw') === '1') {
-      setSelectedLetterId(null); setLetterPage(0); setDrawView(event.draw);
-      presentedDraws.current.add(event.draw.drawnAt);
-      window.history.replaceState(null, '', '/stage');
-    }
-  }, [event?.draw?.drawnAt, isExpired]);
-
   function presentDraw(draw: Draw) {
     presentedDraws.current.add(draw.drawnAt);
     setAdminLoginOpen(false); setAdminKey(''); setAdminLoginError(''); setDrawError('');
@@ -218,14 +211,17 @@ export default function StagePage() {
     return false;
   }
   async function createOfficialDraw(request: number, generation: number) {
-    if (!currentDrawRequest(request, generation)) return;
-    const latest = viewRef.current;
-    if (!latest) { setDrawError('참여자 정보를 불러온 뒤 다시 시도해주세요.'); return; }
-    if (latest.draw) { presentDraw(latest.draw); return; }
+    const latest = await load();
+    if (!latest || !currentDrawRequest(request, generation)) return;
     if (!enoughParticipants(latest)) return;
+    if (!latest.isAdmin) { requireAdmin(); return; }
     try {
-      const result = await api<{ draw: Draw }>('/api/admin/draw', { method: 'POST', body: '{}' });
+      const result = await api<{ draw: Draw }>('/api/admin/draw', {
+        method: 'POST', body: JSON.stringify({ previousDrawnAt: latest.draw?.drawnAt ?? null }),
+      });
       if (!currentDrawRequest(request, generation)) { if (mounted.current && isExpired()) expire(); return; }
+      eventApplied.current = ++eventRequest.current;
+      publicAuthority.current += 1;
       if (viewRef.current) { const next = { ...viewRef.current, draw: result.draw }; viewRef.current = next; setEvent(next); }
       presentDraw(result.draw); await load();
     }
@@ -242,12 +238,7 @@ export default function StagePage() {
   async function startDraw() {
     if (busyRef.current) return;
     if (isExpired()) { expire(); return; }
-    const latest = viewRef.current;
-    if (!latest) { setDrawError('참여자 정보를 불러오고 있어요. 잠시 후 다시 시도해주세요.'); return; }
     setDrawError('');
-    if (latest.draw) { presentDraw(latest.draw); return; }
-    if (!enoughParticipants(latest)) return;
-    if (!latest.isAdmin) { requireAdmin(); return; }
     const request = ++drawRequest.current;
     const generation = authGeneration.current;
     busyRef.current = true; setBusy(true);
@@ -272,8 +263,6 @@ export default function StagePage() {
       if (!currentDrawRequest(request, generation)) return;
       generation = ++authGeneration.current;
       setAdminKey('');
-      await load();
-      if (!currentDrawRequest(request, generation)) return;
       setAdminLoginOpen(false);
       await createOfficialDraw(request, generation);
     } catch (err) {

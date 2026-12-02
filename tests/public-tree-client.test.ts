@@ -44,12 +44,18 @@ describe('public CDN projection cannot change personal authority', () => {
   it.each([{ readingOpen: true }, { phase: 'expired' as const }, { expiresAt: '2026-12-20T00:00:00Z' }])('requires a fresh private event read before sensitive change %j', patch => {
     expect(publicTreeUpdate(view(), view(patch), 100, 0).kind).toBe('confirm');
   });
-  it('does not regress a saved completed race from cached running/missing/different draws', () => {
+  it('does not regress a saved completed race from cached running or missing draws', () => {
     const completed = { entrants: [], winners: [], drawnAt: 'saved', status: 'complete' as const };
-    for (const draw of [null, { ...completed, status: 'running' as const }, { ...completed, drawnAt: 'other' }]) {
+    for (const draw of [null, { ...completed, status: 'running' as const }]) {
       const result = publicTreeUpdate(view({ draw: completed }), view({ draw }), 100, 0);
       expect(result.kind === 'merge' && result.view.draw).toEqual(completed);
     }
+  });
+  it('confirms a different round against the uncached event, ignoring older revisions', () => {
+    const prior = { entrants: [], winners: [], drawnAt: 'first', status: 'complete' as const };
+    const next = { ...prior, drawnAt: 'second', status: 'running' as const };
+    expect(publicTreeUpdate(view({ draw: prior, revision: 2 }), view({ draw: next, revision: 3 }), 100, 0).kind).toBe('confirm');
+    expect(publicTreeUpdate(view({ draw: next, revision: 3 }), view({ draw: prior, revision: 2 }), 100, 0).kind).toBe('ignore');
   });
   it('accepts a new public draw without inventing a winner or identity', () => {
     const draw = { entrants: [], winners: [], drawnAt: 'new', status: 'running' as const };

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Expand, Gift, Info, Minimize, MoreHorizontal, Snowflake, Trophy, Tv, UserRound, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Expand, Gift, Info, Minimize, MoreHorizontal, Snowflake, Tv, UserRound, X } from 'lucide-react';
 import styles from './HomeSceneMenu.module.css';
 
 type TreePagerProps = { index: number; totalPages: number; onChange: (index: number) => void };
@@ -16,12 +16,11 @@ export function TreePager({ index, totalPages, onChange }: TreePagerProps) {
   </div>;
 }
 
-export default function HomeSceneMenu({ onLocalDraw, onActualDraw, onNotice, snow, onSnowChange, onInfo, onProfile, treePage }: {
-  onLocalDraw: () => void; onActualDraw?: () => void; onNotice: (message: string) => void;
+export default function HomeSceneMenu({ onLocalDraw, onNotice, snow, onSnowChange, onInfo, onProfile, treePage }: {
+  onLocalDraw: () => void; onNotice: (message: string) => void;
   snow: boolean; onSnowChange: (enabled: boolean) => void; onInfo: () => void; onProfile: () => void;
   treePage: TreePagerProps;
 }) {
-  const hasActualDraw = Boolean(onActualDraw);
   const [open, setOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [bottom, setBottom] = useState(76);
@@ -68,7 +67,7 @@ export default function HomeSceneMenu({ onLocalDraw, onActualDraw, onNotice, sno
     panel.current?.querySelector<HTMLElement>('button:not(:disabled), a')?.focus();
     window.addEventListener('resize', position);
     return () => window.removeEventListener('resize', position);
-  }, [open, hasActualDraw]);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -88,7 +87,6 @@ export default function HomeSceneMenu({ onLocalDraw, onActualDraw, onNotice, sno
       <button type="button" onClick={() => openDialog(onInfo)}><Info size={18} /><span>이용 안내</span></button>
       <Link href="/stage" onClick={() => setOpen(false)}><Tv size={18} /><span>TV 버전</span></Link>
       <button type="button" data-draw-trigger title="가상 럭키드로우 체험" onClick={() => { setOpen(false); onLocalDraw(); }}><Gift size={18} /><span>럭키드로우</span></button>
-      {onActualDraw ? <button type="button" onClick={() => { setOpen(false); onActualDraw(); }}><Trophy size={18} /><span>실제 추첨 보기</span></button> : null}
       <button type="button" onClick={toggleFullscreen}>{fullscreen ? <Minimize size={18} /> : <Expand size={18} />}<span>{fullscreen ? '전체 화면 해제' : '전체 화면'}</span></button>
       <button type="button" onClick={() => onSnowChange(!snow)} aria-pressed={snow} data-snow-toggle><Snowflake size={18} /><span>{snow ? '눈 끄기' : '눈 켜기'}</span></button>
     </nav> : null}

@@ -14,6 +14,9 @@
   font-size: 14px;
 }
 .root audio { display: none; }
+.root ~ :global(.draw-screen) {
+  padding-bottom: calc(max(clamp(8px, 2vmin, 24px), env(safe-area-inset-bottom)) + 60px);
+}
 .root button { font: inherit; }
 .root svg { width: 18px; height: 18px; stroke-width: 1.5; flex-shrink: 0; }
 .root button:focus-visible, .range:focus-visible {

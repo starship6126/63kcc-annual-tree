@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Ornament, Ticket } from '../lib/types';
 import { advanceDrawRace, createDrawRace, getRaceCorridor, RACE_DURATION_MS, RACE_MAP, RACE_PEGS, RACE_SLOPES, RACE_TRACK_POINTS, type DrawRace, type RaceFinish } from '../lib/draw-race';
 import { shortenDrawLabel } from '../lib/draw-map';
@@ -180,8 +180,16 @@ function paintRace(context: CanvasRenderingContext2D, race: DrawRace, tickets: T
 }
 
 export default function Pinball({ entrants, winners, seed, engineVersion, onComplete, autoStart = false, presentation = false }: PinballProps) {
-  // Freeze the ticket/seed input once. Finalized polling responses never restart or steer this replay.
+  // Keep the race inputs fixed while allowing a polled name change to reach the display.
   const [snapshot] = useState(() => ({ ...snapshotDraw(entrants, seed ? [] : winners), seed, engineVersion }));
+  const displayTickets = useMemo(() => {
+    const latest = new Map(entrants.map(ticket => [ticket.id, ticket]));
+    return snapshot.entrants.map(ticket => {
+      const current = latest.get(ticket.id);
+      return current ? { ...ticket, realName: current.realName, nickname: current.nickname } : ticket;
+    });
+  }, [entrants, snapshot]);
+  const displayRef = useRef(displayTickets);
   const seeded = Boolean(snapshot.seed); const compatible = !seeded || snapshot.engineVersion === 1;
   const [scene, setScene] = useState<Scene>(seeded && compatible ? 'ready' : 'finished');
   const [elapsedMs, setElapsedMs] = useState(0); const [finishes, setFinishes] = useState<RaceFinish[]>([]);
@@ -191,6 +199,7 @@ export default function Pinball({ entrants, winners, seed, engineVersion, onComp
   const completionRef = useRef(onComplete); completionRef.current = onComplete;
   const startedRef = useRef(false); const completedRef = useRef(false); const startTimeRef = useRef<number | null>(null);
   const motionRef = useRef(false); const wakeRef = useRef<(() => void) | null>(null);
+  useEffect(() => { displayRef.current = displayTickets; wakeRef.current?.(); }, [displayTickets]);
   const valid = compatible && (seeded ? snapshot.entrants.length >= 3 : snapshot.legacyWinners.length > 0);
   const finish = useCallback(() => {
     if (completedRef.current) return;
@@ -217,7 +226,7 @@ export default function Pinball({ entrants, winners, seed, engineVersion, onComp
       frame = 0; if (stopped) return;
       const elapsed = startTimeRef.current === null ? 0 : clamp(time - startTimeRef.current, 0, RACE_DURATION_MS);
       if (startedRef.current) advanceDrawRace(race, elapsed);
-      paintRace(context!, race, snapshot.entrants, view, motionRef.current);
+      paintRace(context!, race, displayRef.current, view, motionRef.current);
       sectionRef.current?.setAttribute('data-camera-y', view.cameraY.toFixed(2));
       sectionRef.current?.setAttribute('data-race-elapsed', race.elapsedMs.toFixed(2));
       sectionRef.current?.setAttribute('data-finish-count', String(race.finishes.length));
@@ -250,9 +259,9 @@ export default function Pinball({ entrants, winners, seed, engineVersion, onComp
   }, [snapshot, finish]);
   useEffect(() => { if (autoStart) start(); }, [autoStart, start]);
 
-  const byId = new Map(snapshot.entrants.map(ticket => [ticket.id, ticket]));
+  const byId = useMemo(() => new Map(displayTickets.map(ticket => [ticket.id, ticket])), [displayTickets]);
   const results = seeded ? finishes.flatMap(item => { const ticket = byId.get(item.ticketId); return ticket ? [{ ticket, timeMs: item.timeMs, rank: item.rank }] : []; })
-    : snapshot.legacyWinners.map((ticket, index) => ({ ticket, rank: index + 1, timeMs: null }));
+    : snapshot.legacyWinners.map((ticket, index) => ({ ticket: byId.get(ticket.id) ?? ticket, rank: index + 1, timeMs: null }));
   const count = snapshot.entrants.length; const remaining = Math.max(0, Math.ceil((RACE_DURATION_MS - elapsedMs) / 1000));
   const status = !compatible ? '지원하지 않는 추첨 기록이에요' : !seeded ? snapshot.legacyWinners.length ? '저장된 추첨 결과' : '저장된 당첨자 정보가 없어요' : scene === 'finished'
     ? results.length >= 3 ? '먼저 도착한 세 사람, 축하해요' : '도착 결과를 확인하고 있어요'
@@ -269,7 +278,7 @@ export default function Pinball({ entrants, winners, seed, engineVersion, onComp
             <div className="kcc-pinball-progress"><p>{status}</p>{seeded && compatible && <><output aria-label="추첨 남은 시간">{remaining}<small>초</small></output><span>{reducedMotion ? '동작을 줄여 도착선을 보여드려요' : '각 공 옆에서 이름을 확인해보세요'}</span><div className="kcc-pinball-progress-track" aria-hidden="true"><i style={{ width: `${Math.min(100, elapsedMs / RACE_DURATION_MS * 100)}%` }} /></div></>}</div>
             {results.length > 0 && <div className="kcc-pinball-winners" aria-label={seeded ? '실제 도착 순서로 정해진 2등 당첨자' : '저장된 2등 당첨자'}>{results.map(({ ticket, rank, timeMs }) => <div className="kcc-pinball-winner" key={ticket.id} data-ticket-id={ticket.id} data-finish-rank={seeded ? rank : undefined} data-finish-time={timeMs ?? undefined}><span className="kcc-pinball-place">2등{seeded ? ` · ${rank}번째 도착` : ''}</span><strong>{drawTicketName(ticket)}</strong></div>)}</div>}
           </>}
-          <details className="kcc-pinball-roster"><summary>참여자 실명 {count}명 보기</summary><ul>{snapshot.entrants.map(ticket => <li key={ticket.id}>{drawTicketName(ticket)}</li>)}</ul></details>
+          <details className="kcc-pinball-roster"><summary>참여자 실명 {count}명 보기</summary><ul>{displayTickets.map(ticket => <li key={ticket.id}>{drawTicketName(ticket)}</li>)}</ul></details>
         </div>
       </div>
       <div className="kcc-pinball-live" role="status" aria-live="polite">{scene === 'ready' ? '' : `${status}.${results.length ? ` 당첨자 ${results.map(({ ticket }) => drawTicketName(ticket)).join(', ')}` : ''}`}</div>

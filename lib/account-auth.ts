@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { AppError, assertAlive, normalText, type Member, type State } from './domain';
+import { AppError, assertAlive, finishDraw, isDrawDue, normalText, removeParticipant, type Member, type State } from './domain';
 
 export interface PasswordSnapshot { id: string; nicknameKey: string; passwordHash: string; sessionToken?: string }
 
@@ -57,6 +57,20 @@ export function updateAccountName(state: State, member: Member, field: 'nickname
     Object.assign(member, availableNickname(state, value, member.id));
   }
   return member;
+}
+
+export function deleteOwnAccount(state: State, account: Member) {
+  if (isDrawDue(state)) finishDraw(state);
+  const result = removeParticipant(state, account.ticketId);
+  if (state.draw) {
+    for (const ticket of [...state.draw.entrants, ...state.draw.winners]) {
+      if (ticket.id === account.ticketId) {
+        ticket.realName = '탈퇴한 참가자';
+        ticket.nickname = '탈퇴한 참가자';
+      }
+    }
+  }
+  return result;
 }
 
 export function passwordSnapshot(state: State, nickname: unknown): PasswordSnapshot | null {

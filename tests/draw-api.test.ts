@@ -55,6 +55,41 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('server-authoritative finish-line race protocol', () => {
+  it('starts a fresh stage round per click, even within the same millisecond, with the current eligible writers', async () => {
+    const first = (await start({ previousDrawnAt: null })).data.draw;
+    const originalTickets = first.entrants.map((t: { id: string }) => t.id);
+    memory.state!.participants[0].attendsParty = false;
+    const nextClick = { previousDrawnAt: first.drawnAt };
+    const [one, duplicate] = await Promise.all([start(nextClick), start(nextClick)]);
+    const second = one.data.draw;
+    expect(one.status).toBe(200); expect(duplicate.data.draw).toEqual(second);
+    expect(second.seed).not.toBe(first.seed);
+    expect(Date.parse(second.drawnAt)).toBeGreaterThan(Date.parse(first.drawnAt));
+    expect(second.entrants.map((t: { id: string }) => t.id)).toEqual(originalTickets.slice(1));
+    vi.setSystemTime(OPEN + 31_000);
+    const finished = (await request('tree')).data.draw;
+    expect(finished).toMatchObject({ seed: second.seed, status: 'complete' });
+    const third = (await start({ previousDrawnAt: finished.drawnAt })).data.draw;
+    expect(third.seed).not.toBe(second.seed); expect(third.winners).toEqual([]);
+    expect((await start(nextClick)).data.draw).toEqual(third);
+    for (const person of memory.state!.participants) person.attendsParty = false;
+    expect((await start({ previousDrawnAt: third.drawnAt })).status).toBe(400);
+    expect(memory.state!.draw).toEqual(third);
+  });
+
+  it('can start from a saved legacy draw, with operator authorization and a valid round reference', async () => {
+    const old = { entrants: [], winners: [], drawnAt: 'legacy' };
+    expect((await start({ previousDrawnAt: old.drawnAt })).status).toBe(409);
+    expect(memory.state!.draw).toBeNull();
+    memory.state!.draw = old;
+    expect((await start({ previousDrawnAt: 123 })).status).toBe(400);
+    expect((await request('admin/draw', { method: 'POST', cookie: attendee(), input: { previousDrawnAt: old.drawnAt } })).status).toBe(401);
+    expect(memory.state!.draw).toEqual(old);
+    const round = (await start({ previousDrawnAt: old.drawnAt })).data.draw;
+    expect(round).toMatchObject({ status: 'running', engineVersion: 1 });
+    expect(round.drawnAt).not.toEqual(old.drawnAt);
+  });
+
   it.each([true, false])('starts an actual writer-based race with writingOpen=%s before reading opens and preserves both settings', async writingOpen => {
     memory.state = fixture(4);
     for (let index = 0; index < 4; index++) write(memory.state, index);

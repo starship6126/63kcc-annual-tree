@@ -24,6 +24,7 @@ export function publicTreeUpdate(current: EventView | null, incoming: EventView,
   if (typeof current.revision === 'number' && (typeof incoming.revision !== 'number' || incoming.revision < current.revision)) return { kind: 'ignore' };
   if (incoming.phase === 'expired' || incoming.readingOpen !== current.readingOpen || incoming.expiresAt !== current.expiresAt) return { kind: 'confirm' };
   let draw = incoming.draw;
-  if (current.draw && (!draw || draw.drawnAt !== current.draw.drawnAt || (current.draw.status === 'complete' && draw.status !== 'complete'))) draw = current.draw;
+  if (current.draw && draw && draw.drawnAt !== current.draw.drawnAt) return { kind: 'confirm' };
+  if (current.draw && (!draw || (current.draw.status === 'complete' && draw.status !== 'complete'))) draw = current.draw;
   return { kind: 'merge', view: { ...incoming, draw, me: current.me, isAdmin: current.isAdmin, inboxCount: current.inboxCount, passwordSetupRequired: current.passwordSetupRequired } };
 }

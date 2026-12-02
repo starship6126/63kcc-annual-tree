@@ -2,14 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, ArrowUpRight, Check, Download, Eye, EyeOff, KeyRound, LockKeyhole, PenLine, RefreshCw, Trash2, Trophy } from 'lucide-react';
-import type { Draw, EventView, Letter } from '../../lib/types';
-import { drawTicketName } from '../../lib/draw-identity';
+import { ArrowLeft, ArrowUpRight, Check, Download, Eye, EyeOff, KeyRound, LockKeyhole, PenLine, RefreshCw, Trash2 } from 'lucide-react';
+import type { EventView, Letter } from '../../lib/types';
 import { api, ApiError } from '../../components/api';
 import { POLL_INTERVALS } from '../../components/public-tree-client';
 import { Modal, OrnamentIcon } from '../../components/ui';
-import DrawScreen from '../../components/DrawScreen';
-import { demoDraw } from '../../components/demo-draw';
 
 type AdminEvent = EventView & { writingOpen: boolean; readingOpen: boolean };
 interface AdminParticipant { id: string; nickname: string; realName: string; attendsParty: boolean; passwordSet: boolean }
@@ -33,7 +30,6 @@ export default function AdminPage() {
   const [confirmReading, setConfirmReading] = useState(false);
   const [confirmAll, setConfirmAll] = useState(false);
   const [deletePhrase, setDeletePhrase] = useState('');
-  const [demoOpen, setDemoOpen] = useState(false);
   const [pinOpen, setPinOpen] = useState(false);
   const [passwordResetOpen, setPasswordResetOpen] = useState(false);
   const [passwordResetTarget, setPasswordResetTarget] = useState<AdminParticipant | null>(null);
@@ -121,7 +117,7 @@ export default function AdminPage() {
     if (!(err instanceof ApiError) || (err.status !== 401 && err.status !== 403)) return false;
     generation.current += 1;
     appliedSequence.current = requestSequence.current;
-    viewRef.current = null; setView(null); setDemoOpen(false);
+    viewRef.current = null; setView(null);
     setConfirmReading(false); setConfirmAll(false);
     setDeletePhrase(''); setNotice(''); setKey(''); clearPasswordResetLocal(); void lockPrivate(); closeParticipantDelete();
     setError('관리자 인증을 다시 확인해주세요.');
@@ -378,12 +374,6 @@ export default function AdminPage() {
       if (request === participantDeleteRequest.current && participantDeleteRef.current?.id === person.id) setParticipantDeleteError(message);
     } finally { setBusy(value => value === operation ? '' : value); }
   }
-  async function draw() {
-    setBusy('draw'); setError('');
-    try { await api<{ draw: Draw }>('/api/admin/draw', { method: 'POST', body: '{}' }); generation.current += 1; await load(true); if (!viewRef.current) return; setNotice('추첨을 시작했어요. 행사장 화면에서 결승선을 먼저 통과한 세 명이 당첨돼요.'); }
-    catch (err) { if (!clearOnAuthError(err)) setError(err instanceof Error ? err.message : '추첨을 진행하지 못했어요.'); }
-    finally { setBusy(''); }
-  }
   async function inspectPrivateLetter(letter: Letter) {
     if (!letter.recipientId || !privateOpenRef.current || !viewRef.current || viewRef.current.event.phase === 'expired') return;
     if (privateExpiresRef.current !== null && Date.now() >= privateExpiresRef.current) { void lockPrivate(); return; }
@@ -492,9 +482,6 @@ export default function AdminPage() {
 
   if (initial) return <main className="admin-page"><div className="admin-wrap"><p className="quiet-copy" role="status">운영 화면을 준비하고 있어요.</p></div></main>;
   if (!view) return <main className="admin-page"><div className="admin-wrap admin-login"><Link href="/" className="back-link"><ArrowLeft />트리로 돌아가기</Link><section className="glass-panel admin-card"><KeyRound className="gold-icon" /><p className="eyebrow">파티 운영</p><h1 className="section-title">파티 운영실</h1><p className="quiet-copy">관리자 키로 운영 화면에 들어갈 수 있어요.</p><form onSubmit={login} className="form-stack"><label htmlFor="admin-key">관리자 키</label><input className="field" id="admin-key" type="password" autoComplete="current-password" required value={key} onChange={event => setKey(event.target.value)} placeholder="관리자 키를 입력해주세요" />{error ? <p className="error-text" role="alert">{error}</p> : null}<button className="btn btn-primary" disabled={Boolean(busy)}>{busy ? '확인하고 있어요…' : '운영 화면 열기'}<ArrowUpRight /></button></form></section></div></main>;
-
-  if (demoOpen) return <DrawScreen draw={demoDraw} demo backLabel="운영 화면으로 돌아가기" onBack={() => setDemoOpen(false)} />;
-
   const event = view.event;
   const ended = event.phase === 'expired';
   const previewContext = previewId ? privateLetters.find(letter => letter.id === previewId) : null;
@@ -502,11 +489,10 @@ export default function AdminPage() {
     <header className="admin-header"><div><Link href="/" className="back-link"><ArrowLeft />편지 트리</Link><p className="eyebrow">63대 KCC 본부 애뉴얼파티</p><h1 className="section-title">파티 운영실</h1><p className="quiet-copy">작성·열람·자료 보관을 직접 관리해요</p></div><div className="admin-actions"><button className="btn btn-subtle" onClick={() => void load(true)} aria-label="운영 정보 새로고침"><RefreshCw /></button><Link href="/stage" className="btn btn-primary" target="_blank">행사장 화면<ArrowUpRight /></Link></div></header>
     {error ? <p className="error-text" role="alert">{error}</p> : null}
     {notice ? <p className="notice-text" role="status"><Check />{notice}</p> : null}
-    <div className="admin-stats glass-panel"><div><span>운영 상태</span><strong>{ended ? '자료 삭제 완료' : event.readingOpen ? '열람 열림' : event.writingOpen ? '작성 열림' : '작성·열람 닫힘'}</strong></div><div><span>참여한 사람</span><strong>{event.stats.participants}<small>명</small></strong></div><div><span>트리에 달린 편지</span><strong>{event.stats.letters}<small>장</small></strong></div><div><span>추첨 대상</span><strong>{event.stats.eligible}<small>명</small></strong></div></div>
+    <div className="admin-stats glass-panel"><div><span>운영 상태</span><strong>{ended ? '자료 삭제 완료' : event.readingOpen ? '열람 열림' : event.writingOpen ? '작성 열림' : '작성·열람 닫힘'}</strong></div><div><span>참여한 사람</span><strong>{event.stats.participants}<small>명</small></strong></div><div><span>트리에 달린 편지</span><strong>{event.stats.letters}<small>장</small></strong></div><div><span>파티 참가</span><strong>{view.participants.filter(person => person.attendsParty).length}<small>명</small></strong></div></div>
     <div className="admin-grid">
       <section className="glass-panel admin-card"><LockKeyhole className="gold-icon" /><h2>작성·열람 수동 운영</h2><p className="quiet-copy">시간에 관계없이 직접 열고 닫을 수 있어요. 열람을 열면 작성을 마감하고, 전체편지와 수신자별 비밀편지가 열려요.</p><div className="admin-setting-row"><div><strong>편지 작성</strong><span>{event.writingOpen ? '열림' : '닫힘'}</span></div><button className="btn btn-subtle" disabled={Boolean(busy) || ended} onClick={() => void settings('writingOpen', !event.writingOpen)}><PenLine />{event.writingOpen ? '작성 닫기' : '작성 열기'}</button></div><div className="admin-setting-row"><div><strong>편지 열람</strong><span>{event.readingOpen ? '열림' : '닫힘'}</span></div><button className="btn btn-primary" disabled={Boolean(busy) || ended} onClick={() => { if (event.readingOpen) void settings('readingOpen', false); else setConfirmReading(true); }}><Eye />{event.readingOpen ? '열람 닫기' : '열람 열기'}</button></div><p className="small-copy">자료는 직접 삭제하기 전까지 보관돼요.</p></section>
-      <section className="glass-panel admin-card"><Trophy className="gold-icon" /><h2>럭키드로우</h2><p className="quiet-copy">파티 참가가 체크되고 전체편지를 1통 이상 쓴 사람마다 공 하나가 참여해요. 결승선을 먼저 통과한 세 명이 2등에 당첨돼요.</p><button type="button" data-draw-trigger className="btn btn-subtle" disabled={Boolean(busy)} onClick={() => { void lockPrivate(); setDemoOpen(true); }}>가상 추첨 체험</button>{event.draw && !ended ? <><div className="winner-names">{event.draw.winners.map(winner => <span key={winner.id}>{drawTicketName(winner)}</span>)}</div>{event.draw.status === 'running' ? <p className="small-copy" role="status">공들이 결승선으로 내려가고 있어요.</p> : null}<Link href="/stage?draw=1" className="btn btn-primary" target="_blank">{event.draw.status === 'running' ? '추첨 화면 보기' : event.draw.seed ? '추첨 다시 보기' : '저장 결과 보기'}<ArrowUpRight /></Link></> : <button className="btn btn-primary" disabled={Boolean(busy) || ended || event.stats.eligible < 3} onClick={() => void draw()}>{busy === 'draw' ? '추첨 중…' : '2등 당첨자 3명 뽑기'}<Trophy /></button>}<p className="small-copy">추첨 대상이 3명 이상이면 추첨을 시작할 수 있어요. 공의 실제 도착 순서로 결과를 저장하며, 다시 봐도 같은 경기예요.</p></section>
-      <section className="glass-panel admin-card admin-members-card"><div className="admin-section-heading"><div><h2>참여자 정보</h2><p className="quiet-copy">파티 참가 여부를 체크하거나 해제할 수 있어요. 추첨 명단은 공식 추첨을 시작할 때 확정돼요.</p></div><button type="button" className="btn btn-subtle" disabled={Boolean(busy) || !view.participants.length} onClick={() => void downloadParticipants()}><Download />CSV로 내보내기</button></div>{view.participants.length ? <div className="admin-table-scroll"><table className="admin-data-table admin-member-table"><thead><tr><th scope="col">실명</th><th scope="col">닉네임</th><th scope="col">파티 참가</th><th scope="col">비밀번호</th><th scope="col">관리</th></tr></thead><tbody>{view.participants.map(person => <tr key={person.id}><td>{person.realName}</td><td>{person.nickname}</td>
+      <section className="glass-panel admin-card admin-members-card"><div className="admin-section-heading"><div><h2>참여자 정보</h2><p className="quiet-copy">파티 참가 여부를 체크하거나 해제할 수 있어요.</p></div><button type="button" className="btn btn-subtle" disabled={Boolean(busy) || !view.participants.length} onClick={() => void downloadParticipants()}><Download />CSV로 내보내기</button></div>{view.participants.length ? <div className="admin-table-scroll"><table className="admin-data-table admin-member-table"><thead><tr><th scope="col">실명</th><th scope="col">닉네임</th><th scope="col">파티 참가</th><th scope="col">비밀번호</th><th scope="col">관리</th></tr></thead><tbody>{view.participants.map(person => <tr key={person.id}><td>{person.realName}</td><td>{person.nickname}</td>
         <td><label className="party-attendance"><input type="checkbox" checked={pendingAttendance?.id === person.id ? pendingAttendance.attendsParty : person.attendsParty} disabled={Boolean(busy) || ended}
           aria-label={`${person.realName} (${person.nickname}) 애뉴얼 파티 참가`} onChange={e => void setAttendance(person, e.target.checked)} /></label></td>
         <td>{person.passwordSet ? '설정됨' : '설정 필요'}</td><td><div className="admin-member-actions"><button type="button" className="btn btn-subtle" disabled={Boolean(busy) || ended} onClick={() => requestPasswordReset(person)} aria-label={`${person.realName} 비밀번호 재설정`}><KeyRound />비밀번호 재설정</button><button type="button" className="btn btn-danger" disabled={Boolean(busy) || ended} onClick={() => confirmParticipantDeletion(person)} aria-label={`${person.realName} 사용자 삭제`}><Trash2 />삭제</button></div></td></tr>)}</tbody></table></div> : <p className="small-copy">등록된 참여자가 없어요.</p>}<p className="small-copy">비밀번호가 없는 기존 계정은 본인이 로그인한 상태에서 비밀번호를 설정할 수 있어요.</p></section>

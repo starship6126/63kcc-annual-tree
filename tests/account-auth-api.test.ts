@@ -185,8 +185,9 @@ describe('one-time password setup for an existing signed member', () => {
     }
     expect(memory.state.participants[0].passwordHash).toBeUndefined();
   });
-  it('keeps legacy ID sessions usable until setup, then rotates to a token and rejects every old ID session', async () => {
+  it.each([undefined, ''])('rotates a legacy ID session after setup with an unset password hash (%j)', async passwordHash => {
     memory.state = fixture(1); const member = memory.state.participants[0]; const oldCookie = memberCookie(member.id);
+    member.passwordHash = passwordHash;
     expect((await request('event', { cookie: oldCookie })).data.passwordSetupRequired).toBe(true);
     expect((await login(member.nickname, 'anything')).status).toBe(401);
     const setup = await request('auth/password', { method: 'POST', cookie: oldCookie, input: { password: ' ', passwordConfirm: ' ' } });
@@ -293,6 +294,62 @@ describe('member profile settings', () => {
       expect((await request(`auth/${path}`, { method: 'PATCH', cookie: legacyCookie, input, origin: null })).status).toBe(403);
     }
     expect(memory.writes).toBe(0);
+  });
+});
+
+describe('member account deletion', () => {
+  const remove = (cookie?: string, currentPassword: unknown = '암호한글문장', extra = {}) =>
+    request('auth/account', { method: 'DELETE', cookie, input: { ...extra, currentPassword } });
+
+  it('requires the signed-in member’s current password and removes that account, its ornaments and incoming mail', async () => {
+    const owner = await signup(); const other = await signup('남은별');
+    const state = memory.state!;
+    const add = (authorId: string, recipientId: string | null) => saveLetter(state, authorId, { body: '계정 편지', ornament: 'heart', recipientId });
+    add(owner.member.id, null); add(owner.member.id, other.member.id); add(other.member.id, owner.member.id);
+    const retained = add(other.member.id, null);
+    expect((await remove()).status).toBe(401);
+    expect((await remove(admin())).status).toBe(401);
+    expect((await request('auth/account', { method: 'DELETE', cookie: owner.cookie, origin: null, input: { currentPassword: '암호한글문장' } })).status).toBe(403);
+    expect((await remove(owner.cookie, null)).status).toBe(400);
+    expect((await remove(owner.cookie, '틀린 비밀번호')).status).toBe(403);
+    expect(memory.state!.letters).toHaveLength(4);
+    const result = await remove(owner.cookie, '암호한글문장', { id: other.member.id, ticketId: other.member.ticketId });
+    expect(result.status).toBe(200); expect(result.data).toMatchObject({ deleted: true, removedLetters: 3 });
+    expect(result.headers.get('set-cookie')).toContain('kcc_member=;');
+    expect(result.headers.get('set-cookie')).toContain('Max-Age=0');
+    expect(memory.state!.participants.map(person => person.id)).toEqual([other.member.id]);
+    expect(memory.state!.letters.map(letter => letter.id)).toEqual([retained.id]);
+    expect((await request('event', { cookie: owner.cookie })).data.me).toBeNull();
+    expect((await login(owner.member.nickname, '암호한글문장')).status).toBe(401);
+    expect((await remove(owner.cookie)).status).toBe(401);
+    expect((await request('event', { cookie: other.cookie })).data.me.id).toBe(other.member.id);
+  });
+
+  it('allows an entrant to leave when the live round ends and anonymizes both their entrant and winner tickets', async () => {
+    memory.state = fixture(2); const owner = await signup('탈퇴전별', '암호한글문장', '삭제대상실명');
+    for (const person of memory.state.participants) {
+      person.attendsParty = true;
+      saveLetter(memory.state, person.id, { body: '추첨 편지', ornament: 'star' });
+    }
+    const draw = drawWinners(memory.state, OPEN);
+    expect((await remove(owner.cookie)).status).toBe(409);
+    expect(memory.state.participants).toHaveLength(3);
+    vi.setSystemTime(OPEN + 31_000);
+    expect((await remove(owner.cookie)).status).toBe(200);
+    const current = (await request('tree')).data.draw;
+    expect(current).toMatchObject({ seed: draw.seed, status: 'complete' });
+    expect(current.winners).toHaveLength(3);
+    for (const group of [current.entrants, current.winners])
+      expect(group.find((ticket: { id: string }) => ticket.id === owner.member.ticketId)).toMatchObject({ realName: '탈퇴한 참가자', nickname: '탈퇴한 참가자' });
+    expect(JSON.stringify(memory.state)).not.toContain('삭제대상실명');
+  });
+
+  it('rechecks the account and session if a password reset commits during deletion', async () => {
+    const owner = await signup();
+    memory.conflictAtWrite = memory.writes + 2;
+    memory.conflictUpdate = state => { state.participants[0].sessionToken = 'new-session-after-reset'; };
+    expect((await remove(owner.cookie)).status).toBe(401);
+    expect(memory.state!.participants[0].id).toBe(owner.member.id);
   });
 });
 

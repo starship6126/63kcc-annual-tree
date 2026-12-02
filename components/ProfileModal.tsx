@@ -6,10 +6,10 @@ import { api, ApiError } from './api';
 import { Modal } from './ui';
 
 const fieldLabels = { nickname: '닉네임', realName: '실명', password: '비밀번호' };
-type Field = keyof typeof fieldLabels;
+type Field = keyof typeof fieldLabels | 'delete';
 
-export default function ProfileModal({ me, drawStarted, onSaved, onClose, onRefresh }: {
-  me: Participant; drawStarted: boolean; onSaved: (me: Participant) => void; onClose: () => void; onRefresh: () => void;
+export default function ProfileModal({ me, drawStarted, onSaved, onDeleted, onClose, onRefresh }: {
+  me: Participant; drawStarted: boolean; onSaved: (me: Participant) => void; onDeleted: (id: string) => void; onClose: () => void; onRefresh: () => void;
 }) {
   const [field, setField] = useState<Field>('nickname');
   const [busy, setBusy] = useState(false);
@@ -38,6 +38,11 @@ export default function ProfileModal({ me, drawStarted, onSaved, onClose, onRefr
     }
     pending.current = true; setBusy(true);
     try {
+      if (field === 'delete') {
+        await api('/api/auth/account', { method: 'DELETE', body: JSON.stringify({ currentPassword: fields.get('currentPassword') }) });
+        onDeleted(me.id);
+        return;
+      }
       const payload = field !== 'password' ? { [field]: fields.get(field) } : {
         currentPassword: fields.get('currentPassword'), password: fields.get('password'), passwordConfirm: fields.get('passwordConfirm'),
       };
@@ -54,7 +59,18 @@ export default function ProfileModal({ me, drawStarted, onSaved, onClose, onRefr
     }
   }
 
-  return <Modal title="내 정보" onClose={onClose} dismissible={!busy}>
+  if (field === 'delete') return <Modal key="delete" title="계정을 삭제할까요?" onClose={() => select('nickname')} dismissible={!busy}>
+    <p className="modal-intro"><strong>{me.nickname}</strong> 계정과 내가 쓴 편지, 받은 비밀편지, 트리 장식이 영구 삭제돼요. 완료된 추첨에 표시된 내 이름은 ‘탈퇴한 참가자’로 바뀌어요.</p>
+    <form className="form-stack home-auth-form" onSubmit={save} aria-busy={busy}>
+      <input type="text" name="username" autoComplete="username" value={me.nickname} readOnly hidden />
+      <label className="field"><span>현재 비밀번호</span><input autoFocus type="password" name="currentPassword" autoComplete="current-password" required maxLength={1024} readOnly={busy} /></label>
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
+      <div className="profile-delete-actions"><button type="button" className="btn btn-subtle" disabled={busy} onClick={() => select('nickname')}>취소</button>
+        <button className="btn btn-danger" disabled={busy}>{busy ? '삭제 중…' : '계정 영구 삭제'}</button></div>
+    </form>
+  </Modal>;
+
+  return <Modal key="profile" title="내 정보" onClose={onClose} dismissible={!busy}>
     <dl className="profile-summary">
       <dt>애뉴얼 파티 참가 여부</dt><dd>{me.attendsParty ? '참가' : '미참가'}</dd>
     </dl>
@@ -84,5 +100,6 @@ export default function ProfileModal({ me, drawStarted, onSaved, onClose, onRefr
       {notice ? <p className="profile-saved" role="status">{notice}</p> : null}
       {!locked ? <button className="btn btn-primary" disabled={busy}>{busy ? '저장 중…' : `${fieldLabels[field]} 저장`}</button> : null}
     </form>
+    <button type="button" className="home-auth-switch" disabled={busy} onClick={() => select('delete')}>계정 삭제</button>
   </Modal>;
 }

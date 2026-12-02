@@ -18,7 +18,7 @@ import { getOrnamentTreePage, ORNAMENTS_PER_TREE } from '../lib/tree-pages';
 import './home.css';
 import { Modal, OrnamentAuthorLabel, OrnamentIcon, ornamentAuthorText, ornamentKinds, ornamentNames } from '../components/ui';
 
-type Panel = 'join' | 'compose' | 'mine' | 'inbox' | 'letter' | 'draw' | 'info' | 'profile' | null;
+type Panel = 'join' | 'compose' | 'mine' | 'inbox' | 'letter' | 'info' | 'profile' | null;
 
 export default function Home() {
   const [event, setEvent] = useState<EventView | null>(null);
@@ -173,7 +173,7 @@ export default function Home() {
   const writingOpen = event?.writingOpen ?? false;
   const readingOpen = event?.readingOpen ?? false;
   const passwordSetupRequired = Boolean(isParticipant && event?.passwordSetupRequired && phase !== 'expired');
-  const drawActive = Boolean(isParticipant && !passwordSetupRequired && (localDemo || (panel === 'draw' && event?.draw)));
+  const drawActive = Boolean(isParticipant && !passwordSetupRequired && localDemo);
   const previousDrawActive = useRef(false);
   useEffect(() => {
     const returning = previousDrawActive.current && !drawActive;
@@ -187,18 +187,24 @@ export default function Home() {
     setSelected(null); selectedRef.current = null; setEditing(null);
     setPanel(value => value === 'join' ? value : null);
   }, [event?.me?.id, Boolean(event)]);
+  function finishSignOut(next: EventView | null, message: string) {
+    authGeneration.current += 1;
+    setPanel(null); setLocalDemo(null); setSelected(null); selectedRef.current = null; setEditing(null); setNotice(message);
+    viewRef.current = next; setEvent(next);
+    void refresh();
+  }
+  function accountDeleted(id: string) {
+    if (viewRef.current?.me && viewRef.current.me.id !== id) return;
+    setTreeIndex(0);
+    finishSignOut(null, '계정을 삭제했어요.');
+  }
   async function logout() {
     const generation = ++authGeneration.current;
     try {
       await api('/api/auth', { method: 'DELETE' });
       if (generation !== authGeneration.current) return false;
-      authGeneration.current += 1;
-      setPanel(null); setLocalDemo(null); setSelected(null); selectedRef.current = null; setEditing(null); setNotice('');
-      if (viewRef.current) {
-        const next = { ...viewRef.current, me: null, passwordSetupRequired: false, inboxCount: 0 };
-        viewRef.current = next; setEvent(next);
-      }
-      void refresh();
+      const current = viewRef.current;
+      finishSignOut(current ? { ...current, me: null, passwordSetupRequired: false, inboxCount: 0 } : null, '');
       return true;
     } catch (err) { setNotice(err instanceof Error ? err.message : '나가기를 완료하지 못했어요. 다시 시도해주세요.'); return false; }
   }
@@ -250,7 +256,6 @@ export default function Home() {
   }
   const brand = <img className="home-kcc-logo" src="/kcc-mark-transparent.png" alt="KCC 본부 로고" width="404" height="440" />;
   if (isParticipant && !passwordSetupRequired && localDemo) return <DrawScreen draw={localDemo} demo backLabel="가상 체험을 마치고 트리로 돌아가기" onBack={() => setLocalDemo(null)} />;
-  if (isParticipant && !passwordSetupRequired && panel === 'draw' && event?.draw) return <DrawScreen draw={event.draw} onBack={() => setPanel(null)} />;
   return <main className={`home-page photo-home ${isParticipant ? 'home-participant' : 'home-entry'}`}>
     {isParticipant ? <a href="#main-content" className="skip-link">본문으로 건너뛰기</a> : null}
     <header className="site-header">
@@ -296,7 +301,7 @@ export default function Home() {
       </div>}
     </section>
 
-    {isParticipant ? <HomeSceneMenu onLocalDraw={startLocalDemo} onActualDraw={event?.draw ? () => setPanel('draw') : undefined} onNotice={setNotice} snow={snow} onSnowChange={setSnow} onInfo={() => setPanel('info')} onProfile={() => open('profile')} treePage={treePager} /> : null}
+    {isParticipant ? <HomeSceneMenu onLocalDraw={startLocalDemo} onNotice={setNotice} snow={snow} onSnowChange={setSnow} onInfo={() => setPanel('info')} onProfile={() => open('profile')} treePage={treePager} /> : null}
     {notice ? <div className="toast" role="status">{notice}</div> : null}
     {passwordSetupRequired && event?.me ? <PasswordSetupModal key={event.me.id} onSuccess={() => finishPasswordSetup(event.me!.id)} onLogout={logout} /> : null}
     {!passwordSetupRequired && panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={finishAuthentication} /> : null}
@@ -304,7 +309,7 @@ export default function Home() {
     {isParticipant && !passwordSetupRequired && (panel === 'mine' || panel === 'inbox') ? <LettersModal mode={panel} phase={phase} writingOpen={writingOpen} readingOpen={readingOpen} expiresAt={event?.expiresAt ?? null} onClose={() => { privateValidationEpoch.current += 1; setPanel(null); }} onRead={letter => { void read(letter.id, panel === 'mine'); }} onEdit={letter => { setEditing(letter); setPanel('compose'); }} onDeleted={() => { void refresh(); }} /> : null}
     {isParticipant && !passwordSetupRequired && panel === 'letter' && selected ? <Modal title={selected.recipientId ? '비밀편지' : '전체편지'} onClose={() => { privateValidationEpoch.current += 1; selectedRef.current = null; setSelected(null); setPanel(null); }}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '지정한 수신자에게 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p><span className="letter-signature">마음을 담아, {selectedAuthor || '익명의 누군가가'}</span></div></Modal> : null}
     {isParticipant && !passwordSetupRequired && panel === 'info' ? <InfoModal onClose={closeMenuDialog} /> : null}
-    {event?.me && !passwordSetupRequired && panel === 'profile' ? <ProfileModal key={event.me.id} me={event.me} drawStarted={Boolean(event.draw)} onClose={closeMenuDialog} onSaved={profileSaved} onRefresh={refresh} /> : null}
+    {event?.me && !passwordSetupRequired && panel === 'profile' ? <ProfileModal key={event.me.id} me={event.me} drawStarted={Boolean(event.draw)} onClose={closeMenuDialog} onSaved={profileSaved} onDeleted={accountDeleted} onRefresh={refresh} /> : null}
   </main>;
 }
 

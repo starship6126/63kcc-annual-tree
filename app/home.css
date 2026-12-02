@@ -108,6 +108,7 @@
 .photo-home .profile-summary dt { color: var(--text-muted); }
 .photo-home .profile-summary dd { margin: 0; overflow-wrap: anywhere; text-align: right; }
 .photo-home .profile-form { margin-top: 20px; }
+.photo-home .profile-delete-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 12px; }
 .photo-home .profile-saved { color: var(--gold); font-size: 14px; }
 .photo-home .home-auth-help { margin-top: 16px; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
 .photo-home .home-auth-switch { display: block; min-height: 44px; margin: 8px auto 0; padding: 8px 12px; border-radius: 8px; background: transparent; color: var(--text-secondary); font-size: 14px; line-height: 1.5; text-align: center; }
