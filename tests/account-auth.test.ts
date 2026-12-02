@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { completeLogin, normalizeLoginNickname, passwordInput, passwordSnapshot, setAccountPassword, signupAccount } from '../lib/account-auth';
+import { completeLogin, normalizeLoginNickname, passwordInput, passwordSnapshot, setAccountPassword, signupAccount, updateAccountName } from '../lib/account-auth';
 import { isLoginBlocked, recordLoginFailure } from '../lib/admission';
 import { drawWinners, eventView, initialState, memberForSession, memberSessionSubject, removeParticipant, resolveMemberSession, reveal, safeMember } from '../lib/domain';
 import { transact, type Adapter } from '../lib/store';
@@ -53,7 +53,7 @@ describe('account passwords and session migration', () => {
     for (const field of ['password', 'passwordConfirm', 'code']) expect(member).not.toHaveProperty(field);
     expect(JSON.stringify(state)).not.toContain('literal-password');
     expect(eventView(state, member.id, false, OPEN).passwordSetupRequired).toBe(false);
-    expect(safeMember(member)).toEqual({ id: member.id, realName: member.realName, nickname: member.nickname });
+    expect(safeMember(member)).toEqual({ id: member.id, realName: member.realName, nickname: member.nickname, attendsParty: false });
   });
 
   it('rejects public signup for an existing legacy nickname instead of taking over its account', () => {
@@ -81,7 +81,7 @@ describe('account passwords and session migration', () => {
     for (const value of [null, 1, {}, 'x'.repeat(21)]) expect(normalizeLoginNickname(value)).toBe('');
     expect(passwordSnapshot(state, 'unknown')).toBeNull(); expect(passwordSnapshot(state, null)).toBeNull();
     const snapshot = passwordSnapshot(state, 'winter name')!;
-    expect(snapshot).toEqual({ id: member.id, passwordHash: 'prepared-hash', sessionToken: member.sessionToken });
+    expect(snapshot).toEqual({ id: member.id, nicknameKey: 'winter name', passwordHash: 'prepared-hash', sessionToken: member.sessionToken });
     snapshot.passwordHash = 'changed-copy'; expect(member.passwordHash).toBe('prepared-hash');
     expect(completeLogin(state, snapshot)).toBeNull();
   });
@@ -105,6 +105,16 @@ describe('account passwords and session migration', () => {
     for (let index = 0; index < 3; index++) expect(completeLogin(state, passwordSnapshot(state, member.nickname)!)).toBe(member);
     expect(member.sessionToken).toBe(token); expect(memberForSession(state, token!)).toBe(member);
     expect(resolveMemberSession(state, member.id)).toBeNull(); expect(() => memberForSession(state, member.id)).toThrow(expect.objectContaining({ status: 401 }));
+  });
+
+  it('rechecks a pending login against the current nickname after a rename', () => {
+    const state = initialState(); const member = signupAccount(state, input('Winter Star'), 'prepared-hash');
+    const before = passwordSnapshot(state, 'winter star')!;
+    updateAccountName(state, member, 'nickname', 'WINTER STAR');
+    expect(completeLogin(state, before)).toBe(member);
+    updateAccountName(state, member, 'nickname', '다른별명');
+    expect(completeLogin(state, before)).toBeNull();
+    expect(completeLogin(state, passwordSnapshot(state, '다른별명')!)).toBe(member);
   });
 
   it('issues a first opaque token only after a hash-only legacy account has completed password login', () => {
@@ -173,7 +183,7 @@ describe('account passwords and session migration', () => {
     expect(() => setAccountPassword(state, 'missing', undefined, 'replacement', undefined)).toThrow(expect.objectContaining({ status: 404 }));
     expect(() => signupAccount(state, input('다른별명'), '')).toThrow(expect.objectContaining({ status: 500 })); expect(state).toEqual(before);
     state.expired = true; before = structuredClone(state);
-    for (const operation of [() => signupAccount(state, input('다른별명'), 'hash'), () => passwordSnapshot(state, member.nickname), () => completeLogin(state, { id: member.id, passwordHash: member.passwordHash!, sessionToken: member.sessionToken }), () => setAccountPassword(state, member.id, member.passwordHash, 'replacement', member.sessionToken), () => memberForSession(state, member.sessionToken!)]) expect(operation).toThrow(expect.objectContaining({ status: 410 }));
+    for (const operation of [() => signupAccount(state, input('다른별명'), 'hash'), () => passwordSnapshot(state, member.nickname), () => completeLogin(state, { id: member.id, nicknameKey: member.nicknameKey, passwordHash: member.passwordHash!, sessionToken: member.sessionToken }), () => setAccountPassword(state, member.id, member.passwordHash, 'replacement', member.sessionToken), () => memberForSession(state, member.sessionToken!)]) expect(operation).toThrow(expect.objectContaining({ status: 410 }));
     expect(resolveMemberSession(state, member.sessionToken!)).toBeNull(); expect(resolveMemberSession(initialState(), null)).toBeNull(); expect(state).toEqual(before);
   });
 });

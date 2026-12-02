@@ -6,7 +6,7 @@ export const OPENS_AT = '2026-12-19T19:00:00+09:00';
 export const CLOSES_AT = '2026-12-19T22:00:00+09:00';
 export const RETENTION_MS = 72 * 60 * 60 * 1000;
 export const ORNAMENTS: Ornament[] = ['bauble', 'star', 'heart', 'gift', 'bell', 'snow'];
-export interface Member extends Participant {
+export interface Member extends Omit<Participant, 'attendsParty'> {
   attendsParty?: boolean; // Absent on accounts created before attendance was collected.
   codeHash?: string; nicknameKey: string; ticketId: string;
   passwordHash?: string; sessionToken?: string;
@@ -154,7 +154,7 @@ export function removeParticipant(state: State, ticketId: string) {
   return { deleted: true, removedLetters: lettersBefore - state.letters.length, removedCodes: codesBefore - state.codes.length };
 }
 export function safeMember(member: Member | undefined | null): Participant | null {
-  return member ? { id: member.id, realName: member.realName, nickname: member.nickname } : null;
+  return member ? { id: member.id, realName: member.realName, nickname: member.nickname, attendsParty: member.attendsParty === true } : null;
 }
 export function letterInput(state: State, input: Record<string, unknown>) {
   const body = normalText(input.body, '편지', 1, 500);

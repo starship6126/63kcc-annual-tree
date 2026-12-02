@@ -150,7 +150,7 @@ describe('registration and untrusted inputs', () => {
 
   it('never returns private registration fields in a safe member', () => {
     const state = fixture();
-    expect(safeMember(state.participants[0])).toEqual({ id: state.participants[0].id, realName: '실명0', nickname: '별명0' });
+    expect(safeMember(state.participants[0])).toEqual({ id: state.participants[0].id, realName: '실명0', nickname: '별명0', attendsParty: true });
     expect(safeMember(null)).toBeNull();
     expect(safeMember(undefined)).toBeNull();
   });

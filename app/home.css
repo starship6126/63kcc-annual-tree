@@ -104,6 +104,11 @@
 .photo-home .ornament-picker-label { max-width: 100%; color: var(--text-secondary); font-size: 11px; font-weight: 400; line-height: 1.4; text-align: center; white-space: normal; word-break: keep-all; }
 .photo-home .ornament-picker .ornament-check { top: 5px; right: 5px; bottom: auto; }
 .photo-home .home-auth-form { gap: 16px; }
+.photo-home .profile-summary { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 0 0 20px; font-size: 14px; }
+.photo-home .profile-summary dt { color: var(--text-muted); }
+.photo-home .profile-summary dd { margin: 0; overflow-wrap: anywhere; text-align: right; }
+.photo-home .profile-form { margin-top: 20px; }
+.photo-home .profile-saved { color: var(--gold); font-size: 14px; }
 .photo-home .home-auth-help { margin-top: 16px; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
 .photo-home .home-auth-switch { display: block; min-height: 44px; margin: 8px auto 0; padding: 8px 12px; border-radius: 8px; background: transparent; color: var(--text-secondary); font-size: 14px; line-height: 1.5; text-align: center; }
 .photo-home .home-auth-switch:hover:not(:disabled) { background: rgba(244,236,222,.06); color: var(--text); }

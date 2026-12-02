@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Expand, Gift, Info, Minimize, MoreHorizontal, Snowflake, Trophy, Tv, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Expand, Gift, Info, Minimize, MoreHorizontal, Snowflake, Trophy, Tv, UserRound, X } from 'lucide-react';
 import styles from './HomeSceneMenu.module.css';
 
 type TreePagerProps = { index: number; totalPages: number; onChange: (index: number) => void };
@@ -16,9 +16,9 @@ export function TreePager({ index, totalPages, onChange }: TreePagerProps) {
   </div>;
 }
 
-export default function HomeSceneMenu({ onLocalDraw, onActualDraw, onNotice, snow, onSnowChange, onInfo, treePage }: {
+export default function HomeSceneMenu({ onLocalDraw, onActualDraw, onNotice, snow, onSnowChange, onInfo, onProfile, treePage }: {
   onLocalDraw: () => void; onActualDraw?: () => void; onNotice: (message: string) => void;
-  snow: boolean; onSnowChange: (enabled: boolean) => void; onInfo: () => void;
+  snow: boolean; onSnowChange: (enabled: boolean) => void; onInfo: () => void; onProfile: () => void;
   treePage: TreePagerProps;
 }) {
   const hasActualDraw = Boolean(onActualDraw);
@@ -78,10 +78,14 @@ export default function HomeSceneMenu({ onLocalDraw, onActualDraw, onNotice, sno
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
   }, [open]);
 
+  function openDialog(show: () => void) {
+    setOpen(false); toggle.current?.focus(); show();
+  }
   return <div className={styles.menu} ref={container} data-home-scene-menu>
     {open ? <nav ref={panel} id={id} className={styles.panel} aria-label="화면 메뉴" style={{ bottom, maxHeight: `calc(100dvh - ${bottom + 16}px)` }}>
       <TreePager {...treePage} />
-      <button type="button" onClick={() => { setOpen(false); toggle.current?.focus(); onInfo(); }}><Info size={18} /><span>이용 안내</span></button>
+      <button type="button" onClick={() => openDialog(onProfile)}><UserRound size={18} /><span>내 정보</span></button>
+      <button type="button" onClick={() => openDialog(onInfo)}><Info size={18} /><span>이용 안내</span></button>
       <Link href="/stage" onClick={() => setOpen(false)}><Tv size={18} /><span>TV 버전</span></Link>
       <button type="button" data-draw-trigger title="가상 럭키드로우 체험" onClick={() => { setOpen(false); onLocalDraw(); }}><Gift size={18} /><span>럭키드로우</span></button>
       {onActualDraw ? <button type="button" onClick={() => { setOpen(false); onActualDraw(); }}><Trophy size={18} /><span>실제 추첨 보기</span></button> : null}

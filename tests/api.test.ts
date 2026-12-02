@@ -154,7 +154,7 @@ describe('write endpoints and safe errors', () => {
     memory.state = initialState();
     const signup = await request('auth/register', { method: 'POST', input: { realName: '김이름', nickname: '겨울별', password, passwordConfirm: password } });
     expect(signup.res.status).toBe(200);
-    expect(signup.data).toEqual({ me: { id: memory.state.participants[0].id, realName: '김이름', nickname: '겨울별' } });
+    expect(signup.data).toEqual({ me: { id: memory.state.participants[0].id, realName: '김이름', nickname: '겨울별', attendsParty: false } });
     const session = signup.res.headers.get('set-cookie')!;
     expect(session).toContain('HttpOnly'); expect(session).toContain('SameSite=strict'); expect(session).toContain('Max-Age=2592000');
     const encoded = session.match(/kcc_member=([^;]+)/)![1];

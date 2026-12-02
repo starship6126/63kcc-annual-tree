@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EventView } from '../lib/types';
 import { fetchPublicTree, isCurrentPublicRead, POLL_INTERVALS, PUBLIC_TREE_HOLD_MS, publicPollAllowed, publicTreeUpdate } from '../components/public-tree-client';
 
-const view = (patch: Partial<EventView> = {}): EventView => ({ writingOpen: true, readingOpen: false, inboxCount: 7, passwordSetupRequired: true, phase: 'writing', opensAt: '', closesAt: '', revealedAt: null, expiresAt: null, stats: { letters: 1, participants: 2, eligible: 1 }, ornaments: [{ id: 'old', ornament: 'bauble', nickname: '겨울별', slot: 0 }], me: { id: 'member', realName: '김회원', nickname: '겨울별' }, isAdmin: true, draw: null, ...patch });
+const view = (patch: Partial<EventView> = {}): EventView => ({ writingOpen: true, readingOpen: false, inboxCount: 7, passwordSetupRequired: true, phase: 'writing', opensAt: '', closesAt: '', revealedAt: null, expiresAt: null, stats: { letters: 1, participants: 2, eligible: 1 }, ornaments: [{ id: 'old', ornament: 'bauble', nickname: '겨울별', slot: 0 }], me: { id: 'member', realName: '김회원', nickname: '겨울별', attendsParty: false }, isAdmin: true, draw: null, ...patch });
 afterEach(() => vi.unstubAllGlobals());
 describe('public CDN projection cannot change personal authority', () => {
   it('merges public ornaments/counts without logging out or clearing inbox/setup/admin', () => {

@@ -63,7 +63,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); 
 describe('explicit nickname and password registration', () => {
   it('joins without a code, stores a salted hash and opaque session token, and returns only safe member fields', async () => {
     const { response, cookie, member } = await signup();
-    expect(response.data).toEqual({ me: { id: member.id, realName: '김참여', nickname: '겨울별' } });
+    expect(response.data).toEqual({ me: { id: member.id, realName: '김참여', nickname: '겨울별', attendsParty: false } });
     expect(memory.state!.codes).toEqual([]); expect(member.passwordHash).toBeTruthy(); expect(member.sessionToken).toBeTruthy();
     expect(member.sessionToken).not.toBe(member.id); expect(await verifyPassword('암호한글문장', member.passwordHash!)).toBe(true);
     expect(JSON.stringify(memory.state)).not.toContain('암호한글문장');
@@ -208,6 +208,94 @@ describe('one-time password setup for an existing signed member', () => {
   });
 });
 
+describe('member profile settings', () => {
+  const patch = (path: string, cookie: string | undefined, input: unknown) => request(`auth/${path}`, { method: 'PATCH', cookie, input });
+
+  it('updates the login nickname and existing ornaments without changing ownership or attendance', async () => {
+    const { member, cookie } = await signup();
+    const other = await signup('다른사람');
+    const letter = saveLetter(memory.state!, member.id, { body: '기존 편지', ornament: 'star' });
+    const beforeLetters = structuredClone(memory.state!.letters);
+    expect((await patch('nickname', cookie, { nickname: '다른사람' })).status).toBe(409);
+    expect((await patch('nickname', cookie, { nickname: '별' })).status).toBe(400);
+    const saved = await patch('nickname', cookie, { nickname: '  Ｓtar  ', id: other.member.id, realName: '다른 이름', attendsParty: true });
+    expect(saved.status).toBe(200);
+    expect(saved.data.me).toEqual({ id: member.id, nickname: 'Star', realName: member.realName, attendsParty: false });
+    expect(saved.headers.get('set-cookie')).toBeNull();
+    expect(memory.state!.participants[0]).toEqual({ ...member, nickname: 'Star', nicknameKey: 'star' });
+    expect(memory.state!.participants[1]).toEqual(other.member);
+    expect(memory.state!.letters).toEqual(beforeLetters);
+    expect((await request('tree')).data.ornaments[0]).toMatchObject({ id: letter.id, nickname: 'Star', slot: 0 });
+    expect((await request('letters?mode=mine', { cookie })).data.letters[0].id).toBe(letter.id);
+    expect((await login(member.nickname, '암호한글문장')).status).toBe(401);
+    expect((await login('star', '암호한글문장')).data.me.id).toBe(member.id);
+  });
+
+  it('allows only one member to claim equivalent nicknames when their updates arrive together', async () => {
+    const first = await signup('첫번째별'); const second = await signup('두번째별');
+    const results = await Promise.all([patch('nickname', first.cookie, { nickname: 'WINTER' }), patch('nickname', second.cookie, { nickname: 'Ｗinter' })]);
+    expect(results.map(result => result.status).sort()).toEqual([200, 409]);
+    expect(memory.state!.participants.filter(person => person.nicknameKey === 'winter')).toHaveLength(1);
+  });
+
+  it('uses a corrected real name for recipient search, existing private letters and the official entrant list, then locks it at draw start', async () => {
+    memory.state = fixture(2);
+    const { cookie, member } = await signup('마지막별', '비번', '김참어');
+    const state = memory.state!;
+    state.participants.find(person => person.id === member.id)!.attendsParty = true;
+    for (const person of state.participants) saveLetter(state, person.id, { body: '전체편지', ornament: 'heart' });
+    const sender = state.participants[0];
+    const letter = saveLetter(state, sender.id, { recipientId: member.id, body: '받은 편지', ornament: 'star' });
+    const senderCookie = memberCookie(sender.id);
+    expect((await patch('real-name', cookie, { realName: '김' })).status).toBe(400);
+    const corrected = await patch('real-name', cookie, { realName: '  김참여  ' });
+    expect(corrected.data.me).toEqual({ id: member.id, realName: '김참여', nickname: member.nickname, attendsParty: true });
+    expect((await request('people?q=김참여', { cookie: senderCookie })).data.people).toEqual([{ id: member.id, name: '김참여' }]);
+    expect((await request('people?q=김참어', { cookie: senderCookie })).data.people).toEqual([]);
+    expect((await request(`letters/${letter.id}`, { cookie: senderCookie })).data.letter).toMatchObject({ recipientId: member.id, recipientName: '김참여' });
+    expect((await request('event', { cookie })).data.inboxCount).toBe(1);
+    expect((await request('tree')).text).not.toContain('김참여');
+    // The draw wins this storage conflict after the member opened the edit form.
+    memory.conflictAtWrite = memory.writes + 1;
+    memory.conflictUpdate = latest => { drawWinners(latest); };
+    expect((await patch('real-name', cookie, { realName: '김새이름' })).status).toBe(409);
+    expect(memory.state!.draw!.entrants.find(ticket => ticket.id === member.ticketId)?.realName).toBe('김참여');
+    expect(memory.state!.participants.find(person => person.id === member.id)?.realName).toBe('김참여');
+    expect((await patch('nickname', cookie, { nickname: '추첨후별' })).status).toBe(200);
+    memory.state!.draw!.status = 'complete';
+    expect((await patch('real-name', cookie, { realName: '김새이름' })).status).toBe(409);
+  });
+
+  it('requires the current password, keeps the changing browser signed in and revokes the previous sessions', async () => {
+    const { member, cookie } = await signup();
+    const input = { currentPassword: '암호한글문장', password: ' 새 비밀 ', passwordConfirm: ' 새 비밀 ' };
+    expect((await patch('password', cookie, { ...input, currentPassword: '' })).status).toBe(400);
+    expect((await patch('password', cookie, { ...input, passwordConfirm: '새 비밀' })).status).toBe(400);
+    expect((await patch('password', cookie, { ...input, currentPassword: '다른 암호' })).status).toBe(403);
+    expect(memory.state!.participants[0]).toEqual(member);
+    const changed = await patch('password', cookie, input);
+    expect(changed.status).toBe(200); const fresh = cookieFrom(changed);
+    expect(fresh).not.toBe(cookie);
+    expect((await request('event', { cookie: fresh })).data.me.id).toBe(member.id);
+    expect((await request('event', { cookie })).data.me).toBeNull();
+    expect((await patch('nickname', cookie, { nickname: '시도한별' })).status).toBe(401);
+    expect((await login(member.nickname, '암호한글문장')).status).toBe(401);
+    expect((await login(member.nickname, input.password)).status).toBe(200);
+  });
+
+  it('reserves all profile writes for signed-in members with an active password', async () => {
+    memory.state = fixture(1); const legacyCookie = memberCookie(memory.state.participants[0].id);
+    for (const [path, input] of Object.entries({ nickname: { nickname: '새닉네임' }, 'real-name': { realName: '김참여' },
+      password: { currentPassword: '전', password: '새', passwordConfirm: '새' } })) {
+      expect((await patch(path, undefined, input)).status).toBe(401);
+      expect((await patch(path, admin(), input)).status).toBe(401);
+      expect((await patch(path, legacyCookie, input)).status).toBe(409);
+      expect((await request(`auth/${path}`, { method: 'PATCH', cookie: legacyCookie, input, origin: null })).status).toBe(403);
+    }
+    expect(memory.writes).toBe(0);
+  });
+});
+
 describe('party attendance', () => {
   const account = { realName: '김참여', nickname: '겨울밤', password: 'p', passwordConfirm: 'p' };
   it.each([true, false])('uses the attendance chosen during signup (%s) for official draw eligibility', async attendsParty => {
@@ -227,6 +315,7 @@ describe('party attendance', () => {
     const path = `admin/participants/${person.ticketId}/attendance`;
     const set = (value: unknown, cookie?: string) => request(path, { method: 'PATCH', input: { attendsParty: value }, cookie });
     expect((await request('admin', { cookie: admin() })).data.participants[0].attendsParty).toBe(false);
+    expect((await request('event', { cookie: memberCookie(person.id) })).data.me.attendsParty).toBe(false);
     expect((await set(true)).status).toBe(401);
     expect((await set(true, memberCookie(person.id))).status).toBe(401);
     expect((await set('false', admin())).status).toBe(400);
@@ -234,6 +323,7 @@ describe('party attendance', () => {
       expect((await set(value, admin())).status).toBe(200);
       const view = (await request('admin', { cookie: admin() })).data;
       expect(view.participants[0].attendsParty).toBe(value);
+      expect((await request('event', { cookie: memberCookie(person.id) })).data.me.attendsParty).toBe(value);
       expect(view.participants[1].attendsParty).toBe(other.attendsParty);
       expect(view.event.stats.eligible).toBe(value ? 1 : 0);
     }

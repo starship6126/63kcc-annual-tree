@@ -12,12 +12,13 @@ import { photoOrnamentPosition } from '../components/photo-ornament-layout';
 import StageOrnament from '../components/StageOrnament';
 import StageAtmosphere from '../components/StageAtmosphere';
 import HomeSceneMenu, { TreePager } from '../components/HomeSceneMenu';
+import ProfileModal from '../components/ProfileModal';
 import { SceneSnow, useSceneSnow } from '../components/SceneSnow';
 import { getOrnamentTreePage, ORNAMENTS_PER_TREE } from '../lib/tree-pages';
 import './home.css';
 import { Modal, OrnamentIcon, ornamentKinds, ornamentNames } from '../components/ui';
 
-type Panel = 'join' | 'compose' | 'mine' | 'inbox' | 'letter' | 'draw' | 'info' | null;
+type Panel = 'join' | 'compose' | 'mine' | 'inbox' | 'letter' | 'draw' | 'info' | 'profile' | null;
 
 export default function Home() {
   const [event, setEvent] = useState<EventView | null>(null);
@@ -217,6 +218,18 @@ export default function Home() {
     viewRef.current = next; setEvent(next); setNotice('비밀번호를 설정했어요.');
     await refresh();
   }
+  function profileSaved(me: Participant) {
+    const current = viewRef.current;
+    if (!current || current.me?.id !== me.id || current.phase === 'expired') return;
+    authGeneration.current += 1;
+    const next = { ...current, me };
+    viewRef.current = next; setEvent(next);
+    void refresh();
+  }
+  function closeMenuDialog() {
+    setPanel(null);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-home-menu-toggle]')?.focus({ preventScroll: true }));
+  }
   function startLocalDemo() {
     const me = event?.me;
     if (!me) return;
@@ -280,17 +293,15 @@ export default function Home() {
       </div>}
     </section>
 
-    {isParticipant ? <HomeSceneMenu onLocalDraw={startLocalDemo} onActualDraw={event?.draw ? () => setPanel('draw') : undefined} onNotice={setNotice} snow={snow} onSnowChange={setSnow} onInfo={() => setPanel('info')} treePage={treePager} /> : null}
+    {isParticipant ? <HomeSceneMenu onLocalDraw={startLocalDemo} onActualDraw={event?.draw ? () => setPanel('draw') : undefined} onNotice={setNotice} snow={snow} onSnowChange={setSnow} onInfo={() => setPanel('info')} onProfile={() => open('profile')} treePage={treePager} /> : null}
     {notice ? <div className="toast" role="status">{notice}</div> : null}
     {passwordSetupRequired && event?.me ? <PasswordSetupModal key={event.me.id} onSuccess={() => finishPasswordSetup(event.me!.id)} onLogout={logout} /> : null}
     {!passwordSetupRequired && panel === 'join' ? <JoinModal onClose={() => setPanel(null)} onSuccess={finishAuthentication} /> : null}
     {isParticipant && !passwordSetupRequired && panel === 'compose' ? <ComposeModal editing={editing} canWrite={writingOpen} onClose={() => setPanel(null)} onSuccess={async secret => { setPanel(null); await refresh(); setNotice(editing ? '편지를 고쳤어요.' : secret ? '비밀편지를 보냈어요.' : '편지를 저장했어요.'); }} /> : null}
     {isParticipant && !passwordSetupRequired && (panel === 'mine' || panel === 'inbox') ? <LettersModal mode={panel} phase={phase} writingOpen={writingOpen} readingOpen={readingOpen} expiresAt={event?.expiresAt ?? null} onClose={() => { privateValidationEpoch.current += 1; setPanel(null); }} onRead={letter => { void read(letter.id, panel === 'mine'); }} onEdit={letter => { setEditing(letter); setPanel('compose'); }} onDeleted={() => { void refresh(); }} /> : null}
     {isParticipant && !passwordSetupRequired && panel === 'letter' && selected ? <Modal title={selected.recipientId ? '비밀편지' : '전체편지'} onClose={() => { privateValidationEpoch.current += 1; selectedRef.current = null; setSelected(null); setPanel(null); }}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '지정한 수신자에게 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p><span className="letter-signature">{selected.recipientId && selected.senderVisibility === 'named' && selected.senderName ? `마음을 담아, ${selected.senderName}` : selectedNickname ? `마음을 담아, ${selectedNickname}` : '마음을 담아, 익명의 누군가가'}</span></div></Modal> : null}
-    {isParticipant && !passwordSetupRequired && panel === 'info' ? <InfoModal onClose={() => {
-      setPanel(null);
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-home-menu-toggle]')?.focus({ preventScroll: true }));
-    }} /> : null}
+    {isParticipant && !passwordSetupRequired && panel === 'info' ? <InfoModal onClose={closeMenuDialog} /> : null}
+    {event?.me && !passwordSetupRequired && panel === 'profile' ? <ProfileModal key={event.me.id} me={event.me} drawStarted={Boolean(event.draw)} onClose={closeMenuDialog} onSaved={profileSaved} onRefresh={refresh} /> : null}
   </main>;
 }
 
@@ -425,7 +436,7 @@ function ComposeModal({ editing, canWrite, onClose, onSuccess }: { editing: Lett
         </>}
         <fieldset className="sender-visibility"><legend>받는 사람에게 보일 이름</legend>
           <label className={`sender-option ${senderVisibility === 'anonymous' ? 'selected' : ''}`}><input type="radio" name="sender-visibility" value="anonymous" checked={senderVisibility === 'anonymous'} onChange={() => setSenderVisibility('anonymous')} aria-describedby="anonymous-sender-description" /><span><strong>익명 비밀편지</strong><span id="anonymous-sender-description">받는 사람에게 내 이름을 표시하지 않아요.</span></span></label>
-          <label className={`sender-option ${senderVisibility === 'named' ? 'selected' : ''}`}><input type="radio" name="sender-visibility" value="named" checked={senderVisibility === 'named'} onChange={() => setSenderVisibility('named')} aria-describedby="named-sender-description" /><span><strong>이름 공개 비밀편지</strong><span id="named-sender-description">지정한 수신자에게 가입할 때 등록한 내 실명을 표시해요.</span></span></label>
+          <label className={`sender-option ${senderVisibility === 'named' ? 'selected' : ''}`}><input type="radio" name="sender-visibility" value="named" checked={senderVisibility === 'named'} onChange={() => setSenderVisibility('named')} aria-describedby="named-sender-description" /><span><strong>이름 공개 비밀편지</strong><span id="named-sender-description">지정한 수신자에게 내 실명을 표시해요.</span></span></label>
         </fieldset>
       </div> : null}
       <fieldset className="ornament-picker"><legend>장식 선택</legend><div>{ornamentKinds.map(kind => <button key={kind} type="button" className={ornament === kind ? 'selected' : ''} aria-pressed={ornament === kind} aria-label={ornamentNames[kind]} onClick={() => setOrnament(kind)}><OrnamentIcon kind={kind} /><span className="ornament-picker-label">{ornamentNames[kind]}</span>{ornament === kind ? <Check size={12} className="ornament-check" /> : null}</button>)}</div></fieldset>
