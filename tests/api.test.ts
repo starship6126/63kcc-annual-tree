@@ -72,7 +72,7 @@ describe('route-level disclosure and authorization', () => {
     expect(JSON.stringify(after.data)).not.toContain(legacy.id);
     const privateList = await request('admin/private/letters', { cookie: `${cookie('admin')}; kcc_private_admin=${signSession('operator', 'private-admin')}` });
     expect(privateList.data.letters).toHaveLength(1); expect(privateList.data.letters[0]).toMatchObject({ id: legacy.id, body: '', recipientId: 'private', senderName: '실명0', recipientName: '실명1' });
-    expect(after.data.participants).toEqual(state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName, passwordSet: false })));
+    expect(after.data.participants).toEqual(state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName, attendsParty: true, passwordSet: false })));
     for (const secret of ['개인편지비밀', 'authorId', 'codeHash', state.participants[0].id]) expect(JSON.stringify(after.data)).not.toContain(secret);
   });
 

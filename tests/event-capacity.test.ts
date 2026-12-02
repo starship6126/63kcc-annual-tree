@@ -107,7 +107,7 @@ async function attendeeBurst(instances: number) {
   expect(new Set(memory.adapters).size).toBe(instances);
   const startSignup = performance.now();
   const signed = await Promise.all(Array.from({ length: 50 }, (_, index) => request(routes[index % instances], 'auth/register', 'POST', {
-    realName: `합성참여${index}`, nickname: `capacity-${index.toString().padStart(2, '0')}`, password: '1', passwordConfirm: '1',
+    realName: `합성참여${index}`, nickname: `capacity-${index.toString().padStart(2, '0')}`, attendsParty: true, password: '1', passwordConfirm: '1',
   })));
   mark('50-signups-one-shared-ip', startSignup, signed);
   expect(signed.map(result => result.status)).toEqual(Array(50).fill(200));
@@ -131,7 +131,7 @@ async function attendeeBurst(instances: number) {
   for (const old of original.letters) expect(current.letters.find(letter => letter.id === old.id)).toEqual(old);
   expect(current.writingOpen).toBe(true); expect(current.readingOpen).toBe(true);
   const publicView = await request(routes[0], 'event');
-  expect(publicView.data.me).toBeNull(); expect(publicView.data.stats).toMatchObject({ letters: 26, participants: 52, eligible: 51 });
+  expect(publicView.data.me).toBeNull(); expect(publicView.data.stats).toMatchObject({ letters: 26, participants: 52, eligible: 26 });
   for (const secret of ['ORIGINAL_PRIVATE_BODY', 'CAPACITY_BODY_', 'passwordHash', 'sessionToken', 'authorId', 'recipientId']) expect(JSON.stringify(publicView.data)).not.toContain(secret);
   const privateId = saved[1].data.letter.id;
   expect(JSON.stringify(publicView.data)).not.toContain(privateId);

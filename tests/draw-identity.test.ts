@@ -64,7 +64,7 @@ describe('draw display compatibility and stored results', () => {
   });
 
   it('keeps other peoples real names out of the event until a draw exists', () => {
-    const state = fixture(3); for (let i = 0; i < 3; i++) write(state, i, (i + 1) % 3);
+    const state = fixture(3); for (let i = 0; i < 3; i++) write(state, i);
     for (const id of [null, state.participants[0].id]) {
       const view = eventView(state, id, false); expect(view.draw).toBeNull();
       for (const member of state.participants.filter(p => p.id !== id)) expect(JSON.stringify(view)).not.toContain(member.realName);

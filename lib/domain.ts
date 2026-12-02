@@ -7,6 +7,7 @@ export const CLOSES_AT = '2026-12-19T22:00:00+09:00';
 export const RETENTION_MS = 72 * 60 * 60 * 1000;
 export const ORNAMENTS: Ornament[] = ['bauble', 'star', 'heart', 'gift', 'bell', 'snow'];
 export interface Member extends Participant {
+  attendsParty?: boolean; // Absent on accounts created before attendance was collected.
   codeHash?: string; nicknameKey: string; ticketId: string;
   passwordHash?: string; sessionToken?: string;
 }
@@ -234,9 +235,16 @@ export function listLetters(state: State, memberId: string, mode: string, now = 
     .map(l => safeLetter(l, state, mode === 'mine')).reverse();
 }
 export function eligibleTickets(state: State): Ticket[] {
-  const firstLetter = new Map<string, StoredLetter>();
-  for (const l of state.letters) if (!l.hidden && !firstLetter.has(l.authorId)) firstLetter.set(l.authorId, l);
-  return state.participants.filter(p => firstLetter.has(p.id)).map(p => ({ id: p.ticketId, realName: p.realName, nickname: p.realName, ornament: firstLetter.get(p.id)!.ornament }));
+  const firstPublicLetter = new Map<string, StoredLetter>();
+  for (const letter of state.letters) {
+    if (letter.recipientId === null && !letter.hidden && !firstPublicLetter.has(letter.authorId))
+      firstPublicLetter.set(letter.authorId, letter);
+  }
+  return state.participants.flatMap(member => {
+    const letter = firstPublicLetter.get(member.id);
+    if (member.attendsParty !== true || !letter) return [];
+    return [{ id: member.ticketId, realName: member.realName, nickname: member.realName, ornament: letter.ornament }];
+  });
 }
 /** Resolve saved tickets without changing their IDs, race order, or persisted result. */
 export function safeDraw(state: State, draw: Draw): Draw {
@@ -268,7 +276,7 @@ export function drawWinners(state: State, now = Date.now()): Draw {
   assertAlive(state, now);
   if (state.draw) return isDrawDue(state, now) ? finishDraw(state, now) : state.draw;
   const entrants = eligibleTickets(state);
-  if (entrants.length < 3) throw new AppError(400, '편지를 쓴 참여자가 3명 이상이어야 추첨할 수 있어요.');
+  if (entrants.length < 3) throw new AppError(400, '참가가 체크되고 전체편지를 쓴 사람이 3명 이상이어야 추첨할 수 있어요.');
   state.draw = { entrants, winners: [], drawnAt: new Date(now).toISOString(), seed: randomBytes(16).toString('hex'), engineVersion: 1, status: 'running' };
   return state.draw;
 }

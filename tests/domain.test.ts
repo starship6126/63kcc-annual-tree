@@ -245,7 +245,7 @@ describe('letter ownership and publication authorization', () => {
 describe('one-person-one-ball lucky draw', () => {
   it.each([[true, false, 'writing'], [false, false, 'closed'], [true, true, 'revealed'], [false, true, 'revealed']] as const)(
     'starts an eligible-writer race with writingOpen=%s readingOpen=%s without changing phase %s', (writingOpen, readingOpen, expectedPhase) => {
-      const state = fixture(4); write(state, 0); write(state, 1, 3); write(state, 2, 3); state.writingOpen = writingOpen; state.readingOpen = readingOpen;
+      const state = fixture(4); write(state, 0); write(state, 1); write(state, 2); state.writingOpen = writingOpen; state.readingOpen = readingOpen;
       const before = structuredClone(state);
       const draw = drawWinners(state, OPEN);
       expect(draw).toMatchObject({ status: 'running', winners: [], engineVersion: 1 });
@@ -257,10 +257,13 @@ describe('one-person-one-ball lucky draw', () => {
       expect(state.writingOpen).toBe(writingOpen); expect(state.readingOpen).toBe(readingOpen); expect(state.revealedAt).toBe(before.revealedAt);
     },
   );
-  it('includes each active public or private author once while excluding hidden-only, recipient-only and orphan authors', () => {
-    const state = fixture(5);
-    write(state, 0); write(state, 0, 1); write(state, 0, 2);
-    write(state, 1, 2); write(state, 2);
+  it('includes attending public authors once and excludes hidden-only, private-only, recipient-only and absent authors', () => {
+    const state = fixture(8);
+    state.participants[5].attendsParty = false; write(state, 5);
+    delete state.participants[6].attendsParty; write(state, 6);
+    write(state, 7, 4);
+    write(state, 0); write(state, 0); write(state, 0, 1); write(state, 0, 2);
+    write(state, 1); write(state, 2);
     write(state, 3).hidden = true;
     write(state, 0, 4);
     state.letters.push({ id: 'orphan-letter', authorId: 'missing-account', body: '이전 개인 편지', ornament: 'heart', recipientId: state.participants[4].id, createdAt: new Date(OPEN).toISOString(), hidden: false });
@@ -292,39 +295,37 @@ describe('one-person-one-ball lucky draw', () => {
     expect(eligibleTickets(state)).toEqual([]); status(() => drawWinners(state, CLOSE), 400);
   });
 
-  it('counts private-only writers for one ball each without putting their private letters or count on the tree', () => {
+  it('excludes private-only writers from the race and the tree', () => {
     const state = fixture(4); for (let index = 0; index < 3; index++) write(state, index, 3); write(state, 0, 3);
-    expect(eventView(state, null, false)).toMatchObject({ ornaments: [], stats: { letters: 0, participants: 4, eligible: 3 } });
-    const draw = drawWinners(state, OPEN);
-    expect(draw.entrants.map(ticket => ticket.id)).toEqual(state.participants.slice(0, 3).map(member => member.ticketId));
-    expect(new Set(draw.entrants.map(ticket => ticket.id)).size).toBe(3);
+    expect(eventView(state, null, false)).toMatchObject({ ornaments: [], stats: { letters: 0, participants: 4, eligible: 0 } });
+    status(() => drawWinners(state, OPEN), 400);
   });
 
-  it('uses the first non-hidden chosen ornament even when that letter is private', () => {
+  it('uses the first visible public ornament', () => {
     const state = fixture(3); const author = state.participants[0].id;
     const hidden = saveLetter(state, author, { body: '숨긴 편지', ornament: 'heart' }); hidden.hidden = true;
     saveLetter(state, author, { body: '개인 편지', ornament: 'bell', recipientId: state.participants[1].id });
     saveLetter(state, author, { body: '공개 편지', ornament: 'gift' });
-    expect(eligibleTickets(state).map(ticket => ticket.ornament)).toEqual(['bell']);
+    expect(eligibleTickets(state).map(ticket => ticket.ornament)).toEqual(['gift']);
     hidden.hidden = false; expect(eligibleTickets(state).map(ticket => ticket.ornament)).toEqual(['heart']);
   });
 
   it('removes an author after the final letter is hidden or deleted and restores eligibility after unhide or a new letter', () => {
-    const state = fixture(3); const letter = write(state, 0); write(state, 1, 2);
+    const state = fixture(3); const letter = write(state, 0); write(state, 1);
     expect(eligibleTickets(state).map(ticket => ticket.id)).toEqual(state.participants.slice(0, 2).map(member => member.ticketId));
     letter.hidden = true;
     expect(eligibleTickets(state).map(ticket => ticket.id)).toEqual([state.participants[1].ticketId]);
     letter.hidden = false; expect(eligibleTickets(state)).toHaveLength(2);
     removeLetter(state, state.participants[0].id, letter.id);
     expect(eligibleTickets(state).map(ticket => ticket.id)).toEqual([state.participants[1].ticketId]);
-    write(state, 0, 2); expect(eligibleTickets(state)).toHaveLength(2);
-    expect(eventView(state, null, false)).toMatchObject({ ornaments: [], stats: { letters: 0, eligible: 2 } });
+    write(state, 0); expect(eligibleTickets(state)).toHaveLength(2);
+    expect(eventView(state, null, false)).toMatchObject({ stats: { letters: 2, eligible: 2 } });
   });
 
   it('preserves running and completed snapshots when current author eligibility changes after the race starts', () => {
-    const state = fixture(4); const first = write(state, 0); const second = write(state, 1, 0); const third = write(state, 2);
+    const state = fixture(4); const first = write(state, 0); const second = write(state, 1); const third = write(state, 2);
     const running = drawWinners(state, OPEN); const before = structuredClone(running);
-    first.hidden = true; removeLetter(state, state.participants[1].id, second.id, OPEN); write(state, 3, 2);
+    first.hidden = true; removeLetter(state, state.participants[1].id, second.id, OPEN); write(state, 3);
     expect(eligibleTickets(state).map(ticket => ticket.id)).toEqual(state.participants.slice(2).map(member => member.ticketId));
     expect(eventView(state, null, false, OPEN).stats.eligible).toBe(2); expect(state.draw).toEqual(before);
     expect(drawWinners(state, OPEN + 1000)).toBe(running);
@@ -479,10 +480,10 @@ describe('private-letter sender choice', () => {
 });
 
 describe('public event metadata and throttle windows', () => {
-  it('omits private letters entirely from public metadata while preserving their draw eligibility', () => {
+  it('omits private letters entirely from public metadata and from draw eligibility', () => {
     const state = fixture(); write(state, 0, 1, '절대누출금지'); write(state, 2).hidden = true;
     const view = eventView(state, null, false, OPEN);
-    expect(view.stats).toEqual({ letters: 0, participants: 4, eligible: 1 });
+    expect(view.stats).toEqual({ letters: 0, participants: 4, eligible: 0 });
     expect(view.ornaments).toEqual([]); expect(view.inboxCount).toBe(0);
     expect(view.me).toBeNull(); expect(view.isAdmin).toBe(false);
     expect(view.revealedAt).toBeNull(); expect(view.expiresAt).toBeNull();

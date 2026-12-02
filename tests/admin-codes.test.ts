@@ -64,11 +64,11 @@ describe('retired participation-code administration', () => {
     expect(memory.reads).toBe(0); expect(memory.writes).toBe(0);
   });
 
-  it('omits every inventory field from the live operator DTO and exposes only a password-set boolean', async () => {
+  it('omits every inventory field from the live operator DTO and exposes only safe participant fields', async () => {
     const letter = write(memory.state!, 0, null, '운영진공개본문');
     const result = await request('admin', 'GET', operator());
     expect(result.res.status).toBe(200); expect(result.data.letters[0]).toMatchObject({ id: letter.id, body: '운영진공개본문' });
-    expect(result.data.participants).toEqual(memory.state!.participants.map(p => ({ id: p.ticketId, realName: p.realName, nickname: p.nickname, passwordSet: false })));
+    expect(result.data.participants).toEqual(memory.state!.participants.map(p => ({ id: p.ticketId, realName: p.realName, nickname: p.nickname, attendsParty: true, passwordSet: false })));
     for (const key of ['codes', 'codeStats', 'participationCodes']) expect(result.data).not.toHaveProperty(key);
     const text = JSON.stringify(result.data);
     for (const secret of ['legacy-code-id', 'legacy-encrypted-code', digest('AB2CD'), 'claimedBy', 'codeHash', 'passwordHash', 'sessionToken']) expect(text).not.toContain(secret);

@@ -287,6 +287,7 @@ export default function Home() {
 function JoinModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (me: Participant, mode: 'signup' | 'login') => void | Promise<void> }) {
   const [mode, setMode] = useState<'signup' | 'login'>('signup');
   const [realName, setRealName] = useState('');
+  const [attendsParty, setAttendsParty] = useState(false);
   const [nickname, setNickname] = useState('');
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
@@ -311,7 +312,7 @@ function JoinModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (me
     const attempt = ++request.current;
     const current = () => mounted.current && attempt === request.current;
     try {
-      const data = await api<{ me: Participant }>(mode === 'signup' ? '/api/auth/register' : '/api/auth/login', { method: 'POST', body: JSON.stringify({ nickname: nickname.trim(), password, ...(mode === 'signup' ? { realName: realName.trim(), passwordConfirm } : {}) }) });
+      const data = await api<{ me: Participant }>(mode === 'signup' ? '/api/auth/register' : '/api/auth/login', { method: 'POST', body: JSON.stringify({ nickname: nickname.trim(), password, ...(mode === 'signup' ? { realName: realName.trim(), passwordConfirm, attendsParty } : {}) }) });
       if (current()) await onSuccess(data.me, mode);
     } catch (err) { if (current()) setError(err instanceof Error ? err.message : '가입 정보를 확인해주세요.'); }
     finally { pending.current = false; if (current()) setBusy(false); }
@@ -323,6 +324,10 @@ function JoinModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (me
       <label className="field"><span>닉네임</span><input ref={mode === 'login' ? firstField : undefined} name="nickname" value={nickname} onChange={e => setNickname(e.target.value)} autoComplete="username" required maxLength={20} placeholder="트리에 표시될 닉네임" spellCheck={false} autoCapitalize="none" /></label>
       <label className="field"><span>비밀번호</span><input key={mode} name="password" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required /></label>
       {mode === 'signup' ? <label className="field"><span>비밀번호 확인</span><input name="passwordConfirm" type="password" value={passwordConfirm} onChange={e => setPasswordConfirm(e.target.value)} autoComplete="new-password" required /></label> : null}
+      {mode === 'signup' ? <div>
+        <label className="party-attendance"><input type="checkbox" name="attendsParty" checked={attendsParty} onChange={e => setAttendsParty(e.target.checked)} aria-describedby="party-draw-rule" />애뉴얼 파티에 참가해요</label>
+        <p id="party-draw-rule" className="home-auth-help">파티 참가자 중 전체편지를 1통 이상 쓴 분이 공식 추첨에 참여해요.</p>
+      </div> : null}
       {error ? <p className="error-text" role="alert">{error}</p> : null}
       <button className="btn btn-primary full-width" disabled={busy}>{busy ? '확인하고 있어요…' : mode === 'signup' ? '가입하기' : '로그인'}<ArrowRight size={16} /></button>
     </form>
@@ -460,7 +465,7 @@ function InfoModal({ onClose }: { onClose: () => void }) {
   return <Modal title="편지를 남기는 법" onClose={onClose}><div className="info-list">
     <div><PenLine size={19} /><p><strong>편지를 작성해서 장식을 달아요</strong><span>실명과 닉네임, 비밀번호로 가입한 뒤 편지를 작성해주세요. 작성이 열려 있는 동안 수정하거나 삭제할 수 있어요.</span></p></div>
     <div><Mail size={19} /><p><strong>전체편지와 비밀편지</strong><span>전체편지 장식에는 닉네임이 표시돼요. 비밀편지는 실명으로 수신자를 찾고, 익명으로 보낼지 내 실명을 표시할지 선택해요.</span></p></div>
-    <div><Gift size={19} /><p><strong>한 사람, 하나의 행운</strong><span>편지를 한 장 이상 남긴 분이 참여해요. 한 명이 여러 장식을 달아놨어도 오직 1개의 공으로만 참여됩니다.</span></p></div>
+    <div><Gift size={19} /><p><strong>한 사람, 하나의 행운</strong><span>파티 참가가 체크되고 전체편지가 1통 이상 트리에 남아 있으면 공식 추첨에 공 하나로 참여해요. 가상 추첨은 가입자 누구나 체험할 수 있어요.</span></p></div>
     <div><ShieldCheck size={19} /><p><strong>자료 보관</strong><span>편지는 공개 후 3일간 보관하며 이후 운영진이 삭제해요.</span></p></div>
   </div><button className="btn btn-primary full-width" onClick={onClose}>알겠어요<Check size={16} /></button></Modal>;
 }

@@ -208,12 +208,52 @@ describe('one-time password setup for an existing signed member', () => {
   });
 });
 
+describe('party attendance', () => {
+  const account = { realName: '김참여', nickname: '겨울밤', password: 'p', passwordConfirm: 'p' };
+  it.each([true, false])('uses the attendance chosen during signup (%s) for official draw eligibility', async attendsParty => {
+    const result = await request('auth/register', { method: 'POST', input: { ...account, attendsParty } });
+    expect(result.status).toBe(200);
+    const person = memory.state!.participants[0];
+    expect(person.attendsParty).toBe(attendsParty);
+    saveLetter(memory.state!, person.id, { body: '전체편지', ornament: 'bauble' });
+    expect((await request('event')).data.stats.eligible).toBe(attendsParty ? 1 : 0);
+  });
+
+  it('treats an existing account as unchecked until an operator sets its attendance', async () => {
+    memory.state = fixture(2);
+    const [person, other] = memory.state.participants;
+    delete person.attendsParty;
+    saveLetter(memory.state, person.id, { body: '기존 공개편지', ornament: 'heart' });
+    const path = `admin/participants/${person.ticketId}/attendance`;
+    const set = (value: unknown, cookie?: string) => request(path, { method: 'PATCH', input: { attendsParty: value }, cookie });
+    expect((await request('admin', { cookie: admin() })).data.participants[0].attendsParty).toBe(false);
+    expect((await set(true)).status).toBe(401);
+    expect((await set(true, memberCookie(person.id))).status).toBe(401);
+    expect((await set('false', admin())).status).toBe(400);
+    for (const value of [true, true, false]) {
+      expect((await set(value, admin())).status).toBe(200);
+      const view = (await request('admin', { cookie: admin() })).data;
+      expect(view.participants[0].attendsParty).toBe(value);
+      expect(view.participants[1].attendsParty).toBe(other.attendsParty);
+      expect(view.event.stats.eligible).toBe(value ? 1 : 0);
+    }
+    expect((await request('tree')).text).not.toContain('attendsParty');
+    expect((await request('admin/participants/missing/attendance', { method: 'PATCH', cookie: admin(), input: { attendsParty: true } })).status).toBe(404);
+    memory.state!.expired = true;
+    expect((await set(true, admin())).status).toBe(410);
+  });
+  it('rejects a malformed attendance value during signup', async () => {
+    expect((await request('auth/register', { method: 'POST', input: { ...account, attendsParty: 'true' } })).status).toBe(400);
+    expect(memory.state!.participants).toHaveLength(0);
+  });
+});
+
 describe('organizer participant data, CSV and password reset', () => {
-  it('publishes only passwordSet in organizer DTOs and exports safe CSV without hashes, tokens or old code inventory', async () => {
+  it('publishes attendance and password status in organizer DTOs and exports safe CSV without hashes, tokens or old code inventory', async () => {
     const { member } = await signup('=악성별명', 'password-secret', '+김참여');
-    const legacy = fixture(1).participants[0]; memory.state!.participants.push(legacy);
+    const legacy = fixture(1).participants[0]; delete legacy.attendsParty; memory.state!.participants.push(legacy);
     const result = await request('admin', { cookie: admin() }); expect(result.status).toBe(200);
-    expect(result.data.participants).toEqual([{ id: member.ticketId, realName: '+김참여', nickname: '=악성별명', passwordSet: true }, { id: legacy.ticketId, realName: legacy.realName, nickname: legacy.nickname, passwordSet: false }]);
+    expect(result.data.participants).toEqual([{ id: member.ticketId, realName: '+김참여', nickname: '=악성별명', attendsParty: false, passwordSet: true }, { id: legacy.ticketId, realName: legacy.realName, nickname: legacy.nickname, attendsParty: false, passwordSet: false }]);
     expect(result.data).not.toHaveProperty('codeStats'); expect(result.data).not.toHaveProperty('participationCodes');
     const exported = await request('admin/participants/export.csv', { cookie: admin() }); expect(exported.status).toBe(200);
     expect([...exported.bytes.slice(0, 3)]).toEqual([239, 187, 191]);

@@ -30,7 +30,7 @@ const mutations = [
   ['private-recipient-guard', 'lib/domain.ts', "letter.recipientId !== memberId", "letter.recipientId === memberId"],
   ['hidden-letter-read', 'lib/domain.ts', "if (!letter || letter.hidden)", "if (!letter)"],
   ['edit-ownership', 'lib/domain.ts', "l.id === id && l.authorId === memberId", "l.id === id"],
-  ['eligible-writer-required', 'lib/domain.ts', "state.participants.filter(p => firstLetter.has(p.id))", "state.participants"],
+  ['eligible-writer-required', 'lib/domain.ts', "member.attendsParty !== true || !letter", "!letter"],
   ['hidden-draw-exclusion', 'lib/domain.ts', "if (!l.hidden && !firstLetter.has(l.authorId))", "if (!firstLetter.has(l.authorId))"],
   ['three-winners', 'lib/domain.ts', "winners: shuffled.slice(0, 3)", "winners: shuffled.slice(0, 4)"],
   ['draw-idempotency', 'lib/domain.ts', "if (state.draw) return state.draw;", "if (false && state.draw) return state.draw;"],

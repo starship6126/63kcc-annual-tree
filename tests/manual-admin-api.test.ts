@@ -125,7 +125,7 @@ describe('manual organizer controls through actual route transactions', () => {
     expect(joined.status).toBe(200);
     const first = await request('admin', { cookie: operator() }); const refreshed = await request('admin', { cookie: operator() });
     expect(refreshed.body.participants).toEqual(first.body.participants);
-    expect(first.body.participants).toEqual([{ id: memory.state!.participants[0].ticketId, realName: '김참여', nickname: '따뜻한별', passwordSet: true }]);
+    expect(first.body.participants).toEqual([{ id: memory.state!.participants[0].ticketId, realName: '김참여', nickname: '따뜻한별', attendsParty: false, passwordSet: true }]);
     for (const key of ['codeStats', 'participationCodes', 'passwordHash', 'sessionToken']) expect(first.body).not.toHaveProperty(key);
     const before = structuredClone(memory.state);
     expect((await request('admin/codes', { method: 'POST', cookie: operator(), input: { count: 3 } })).status).toBe(410);

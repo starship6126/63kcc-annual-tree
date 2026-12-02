@@ -88,7 +88,7 @@ describe('server-authoritative finish-line race protocol', () => {
     expect((await start()).status).toBe(410); expect(memory.state).toEqual(before); expect(memory.writes).toBe(0);
   });
 
-  it('admits only actual public or private writers, deduplicates their letters, and keeps saved entrants after live eligibility changes', async () => {
+  it('admits only attending public writers, deduplicates their letters, and keeps saved entrants after live eligibility changes', async () => {
     memory.state = fixture(6); memory.version = 0; memory.writes = 0;
     const empty = await request('event');
     expect(empty.data.stats).toEqual({ letters: 0, participants: 6, eligible: 0 });
@@ -104,11 +104,14 @@ describe('server-authoritative finish-line race protocol', () => {
     const firstPrivateId = await send(3, 'PRIVATE-WRITER-ONE', 'bell', 1);
     const secondPrivateId = await send(5, 'PRIVATE-WRITER-TWO', 'snow', 1);
     const beforeDraw = await request('event');
-    expect(beforeDraw.data.stats).toEqual({ letters: 1, participants: 6, eligible: 3 });
+    expect(beforeDraw.data.stats).toEqual({ letters: 1, participants: 6, eligible: 1 });
     expect((await request('admin', { cookie: operator() })).data.event.stats).toEqual(beforeDraw.data.stats);
     expect(beforeDraw.data.ornaments).toEqual([{ id: publicId, ornament: 'heart', slot: 0, nickname: '별명0' }]);
     for (const value of [extraId, firstPrivateId, secondPrivateId, 'PRIVATE-EXTRA', 'PRIVATE-WRITER-ONE', 'PRIVATE-WRITER-TWO']) expect(JSON.stringify(beforeDraw.data)).not.toContain(value);
-    const recipient = await request('event', { cookie: attendee(1) }); expect(recipient.data.inboxCount).toBe(3); expect(recipient.data.stats.eligible).toBe(3);
+    const recipient = await request('event', { cookie: attendee(1) }); expect(recipient.data.inboxCount).toBe(3); expect(recipient.data.stats.eligible).toBe(1);
+    expect((await start()).status).toBe(400);
+    const publicThree = await send(3, 'PUBLIC-THREE', 'bell');
+    await send(5, 'PUBLIC-FIVE', 'snow');
     const started = await start(); expect(started.status).toBe(200);
     const expectedIds = [0, 3, 5].map(index => memory.state!.participants[index].ticketId);
     expect(started.data.draw.entrants.map((ticket: { id: string }) => ticket.id)).toEqual(expectedIds);
@@ -119,7 +122,9 @@ describe('server-authoritative finish-line race protocol', () => {
     const privateOperator = `${operator()}; kcc_private_admin=${signSession('operator', 'private-admin')}`;
     expect((await request(`admin/letters/${firstPrivateId}`, { method: 'PATCH', cookie: privateOperator, input: { hidden: true } })).status).toBe(200);
     expect((await request(`letters/${secondPrivateId}`, { method: 'DELETE', cookie: attendee(5) })).status).toBe(200);
-    const live = await request('event'); expect(live.data.stats).toEqual({ letters: 0, participants: 6, eligible: 0 });
+    expect((await request(`letters/${publicThree}`, { method: 'DELETE', cookie: attendee(3) })).status).toBe(200);
+    expect((await request(`admin/participants/${memory.state!.participants[5].ticketId}/attendance`, { method: 'PATCH', cookie: operator(), input: { attendsParty: false } })).status).toBe(200);
+    const live = await request('event'); expect(live.data.stats).toEqual({ letters: 1, participants: 6, eligible: 0 });
     expect(live.data.draw).toEqual(snapshot); expect((await start()).data.draw).toEqual(snapshot);
     vi.setSystemTime(OPEN + 30_000);
     const completed = await request('event'); expect(completed.data.draw.status).toBe('complete');

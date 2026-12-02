@@ -98,7 +98,7 @@ async function handleGet(req: NextRequest, path: string[]) {
     return json({ event: eventView(state, resolvedMemberId(state, req), true),
       letters: alive ? state.letters.filter(l => l.recipientId === null).map(l => ({ id: l.id, body: l.body, ornament: l.ornament,
         recipientId: null, createdAt: l.createdAt, hidden: l.hidden })) : [],
-      participants: alive ? state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName, passwordSet: Boolean(p.passwordHash) })) : [] });
+      participants: alive ? state.participants.map(p => ({ id: p.ticketId, nickname: p.nickname, realName: p.realName, attendsParty: p.attendsParty === true, passwordSet: Boolean(p.passwordHash) })) : [] });
   }
   assertAlive(state);
   if (joined === 'admin/private/letters') return json({ letters: state.letters.filter(l => l.recipientId !== null).map(l => ({
@@ -221,6 +221,17 @@ async function handleWrite(req: NextRequest, path: string[]) {
         if (!letter) throw new AppError(404, '편지를 찾을 수 없어요.');
         if (letter.recipientId !== null) privateAdmin(req);
         return deleteManagedLetter(state, path[2]);
+      }));
+    }
+    if (req.method === 'PATCH' && path.length === 4 && path[1] === 'participants' && path[3] === 'attendance') {
+      const { attendsParty } = input;
+      if (typeof attendsParty !== 'boolean') throw new AppError(400, '파티 참가 여부를 확인해주세요.');
+      return json(await transact(state => {
+        assertAlive(state);
+        const participant = state.participants.find(person => person.ticketId === path[2]);
+        if (!participant) throw new AppError(404, '참여자를 찾을 수 없어요.');
+        participant.attendsParty = attendsParty;
+        return { attendsParty };
       }));
     }
     if (req.method === 'DELETE' && path.length === 3 && path[1] === 'participants') {

@@ -31,7 +31,9 @@ export function signupAccount(state: State, input: Record<string, unknown>, pass
   const nicknameKey = normalizeLoginNickname(nickname);
   if (state.participants.some(member => member.nicknameKey === nicknameKey || normalizeLoginNickname(member.nickname) === nicknameKey))
     throw new AppError(409, '이미 사용 중인 닉네임이에요. 다른 닉네임을 골라주세요.');
-  const member: Member = { id: randomUUID(), ticketId: randomUUID(), realName, nickname, nicknameKey, passwordHash, sessionToken: randomUUID() };
+  if (input.attendsParty !== undefined && typeof input.attendsParty !== 'boolean')
+    throw new AppError(400, '파티 참가 여부를 확인해주세요.');
+  const member: Member = { attendsParty: input.attendsParty === true, id: randomUUID(), ticketId: randomUUID(), realName, nickname, nicknameKey, passwordHash, sessionToken: randomUUID() };
   state.participants.push(member);
   return member;
 }

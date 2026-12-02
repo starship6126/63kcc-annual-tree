@@ -802,7 +802,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 
 /* Member administration replaces the former invitation-code inventory. */
 .admin-members-card { grid-column: 1 / -1; }
-.admin-member-table { min-width: 620px; }
+.admin-member-table { min-width: 700px; }
+.party-attendance { display: inline-flex; align-items: center; gap: 10px; min-width: 44px; min-height: 44px; cursor: pointer; }
+.party-attendance input { width: 18px; height: 18px; margin: 0; accent-color: var(--gold); }
 .admin-member-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 
 .admin-private-sender-mode { display: inline-block; margin-right: 8px; color: var(--text-muted); font-size: 12px; line-height: 1.7; }

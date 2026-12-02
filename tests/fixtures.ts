@@ -8,7 +8,8 @@ export function fixture(count = 4): State {
   for (let index = 0; index < count; index++) {
     const hash = `code-${index}`;
     state.codes.push({ hash, claimedBy: null });
-    register(state, hash, { realName: `실명${index}`, nickname: `별명${index}` }, OPEN);
+    const attendee = register(state, hash, { realName: `실명${index}`, nickname: `별명${index}` }, OPEN)!;
+    attendee.attendsParty = true;
   }
   return state;
 }
