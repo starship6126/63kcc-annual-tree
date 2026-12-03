@@ -17,7 +17,7 @@
 .fade {
   opacity: 0;
   visibility: hidden;
-  transition: opacity var(--snow-fade) linear, visibility 0s linear var(--snow-fade);
+  transition: opacity 3s linear, visibility 0s linear 3s;
 }
 
 .fade[data-active="true"] {
@@ -27,8 +27,6 @@
 }
 
 .snow {
-  --snow-unit: clamp(1px, .1vmin, 1.8px);
-  --fall-distance: 100vh;
   position: absolute;
   inset: 0;
   z-index: 2;
@@ -37,37 +35,31 @@
   pointer-events: none;
 }
 
-@supports (height: 100cqh) {
-  .snow { container-type: size; --fall-distance: 100cqh; }
-}
-
 .flake {
   position: absolute;
-  top: -16px;
-  width: calc(var(--snow-size) * var(--snow-unit));
-  aspect-ratio: 1;
+  top: -8px;
+  width: var(--snow-size);
+  height: 100%;
   opacity: var(--snow-opacity);
-  border-radius: 50%;
-  background: radial-gradient(closest-side, #fff 20%, rgb(246 250 255 / .9) 52%, rgb(239 247 255 / .35) 82%, transparent);
+  pointer-events: none;
   animation: fall var(--snow-duration) linear var(--snow-delay) infinite;
 }
 
+.flake::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--snow-size);
+  height: var(--snow-size);
+  border-radius: 50%;
+  background: #f5f5ef;
+  box-shadow: 0 0 3px rgba(245, 245, 239, .16);
+  content: '';
+}
+
 @keyframes fall {
-  from { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(var(--snow-mid-drift), calc(var(--fall-distance) / 2 + 10px), 0); }
-  to { transform: translate3d(var(--snow-drift), calc(var(--fall-distance) + 20px), 0); }
-}
-
-@media (max-width: 1799px) {
-  .flake:nth-child(n + 133) { display: none; }
-}
-
-@media (max-width: 1000px) {
-  .flake:nth-child(n + 97) { display: none; }
-}
-
-@media (max-width: 600px) {
-  .flake:nth-child(n + 65) { display: none; }
+  from { transform: translate3d(0, -8px, 0); }
+  to { transform: translate3d(var(--snow-drift), calc(100% + 16px), 0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
