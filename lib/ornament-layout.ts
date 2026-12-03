@@ -8,8 +8,8 @@ export function ornamentPosition(index: number, total: number) {
   const occupied = Math.min(capacity, count - first);
   const column = index - first;
   const depth = rows === 1 ? .45 : row / (rows - 1);
-  const top = rows === 1 ? 48 : 26 + depth * 54;
-  const halfSpan = (top - 16) * .58;
+  const top = rows === 1 ? 48 : 27 + depth * 54.5;
+  const halfSpan = 5 + depth * 27;
   const spacing = capacity === 1 ? 0 : halfSpan * 2 / (capacity - 1);
   const left = 50 + (column - (occupied - 1) / 2) * spacing;
   const widthPercent = Math.min(10, 68 / Math.max(1, rows - 1) * .82);
