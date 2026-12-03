@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Disp
 import styles from './SceneSnow.module.css';
 
 const STORAGE_KEY = 'kcc-scene-snow-v1';
+const FADE_MS = 3000;
+const fadeStyle = { '--snow-fade': `${FADE_MS}ms` } as CSSProperties;
 
 export function useSceneSnow(): [boolean, Dispatch<SetStateAction<boolean>>] {
   const [enabled, setEnabledState] = useState(false);
@@ -35,14 +37,31 @@ export function useSceneSnow(): [boolean, Dispatch<SetStateAction<boolean>>] {
   return [enabled, setEnabled];
 }
 
-const flakes = Array.from({ length: 32 }, (_, index) => ({
-  left: `${(index * 43.7 + 7.3) % 100}%`,
-  '--snow-size': `${2 + index % 3}px`,
-  '--snow-opacity': .22 + (index % 5) * .065,
-  '--snow-drift': `${(index % 2 ? 1 : -1) * (10 + index % 7 * 4)}px`,
-  '--snow-duration': `${18 + index % 9 * 2}s`,
-  '--snow-delay': `${-(index * 7.3 % (18 + index % 9 * 2))}s`,
-}) as CSSProperties);
+function createFlakes() {
+  // Use the same field on both screens. Negative delays spread flakes from sky to ground on the first frame.
+  let seed = 63;
+  const sample = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+  return Array.from({ length: 168 }, (_, index) => {
+    const depth = (index % 4) / 3;
+    const duration = 16 - 9 * depth + 4 * sample();
+    const drift = (sample() - .4) * (10 + 8 * depth);
+    const style = {
+      left: `${(-3 + 106 * sample()).toFixed(2)}%`,
+      '--snow-size': (2 + 4.4 * depth + 1.8 * sample()).toFixed(2),
+      '--snow-opacity': (.38 + .32 * depth + .16 * sample()).toFixed(2),
+      '--snow-drift': `${drift.toFixed(2)}vmin`,
+      '--snow-mid-drift': `${(drift / 2 + (sample() - .5) * 6).toFixed(2)}vmin`,
+      '--snow-duration': `${duration.toFixed(2)}s`,
+      '--snow-delay': `${(-duration * sample()).toFixed(2)}s`,
+    } as CSSProperties;
+    return <span key={index} className={styles.flake} style={style} />;
+  });
+}
+
+const flakes = createFlakes();
 
 export function SceneSnow({ enabled }: { enabled: boolean }) {
   const [snowPhotoReady, setSnowPhotoReady] = useState(false);
@@ -51,14 +70,22 @@ export function SceneSnow({ enabled }: { enabled: boolean }) {
     if (image?.complete && image.naturalWidth > 0) setSnowPhotoReady(true);
   }, []);
   const showSnow = enabled && snowPhotoReady;
+  const [keepFlakes, setKeepFlakes] = useState(false);
+  useEffect(() => {
+    if (showSnow === keepFlakes) return;
+    if (showSnow) { setKeepFlakes(true); return; }
+    // Let the flakes keep falling through the fade-out, then release their animation layers.
+    const timer = window.setTimeout(() => setKeepFlakes(false), FADE_MS);
+    return () => window.clearTimeout(timer);
+  }, [showSnow, keepFlakes]);
 
   return <>
-    <div className={styles.backdrop} aria-hidden="true">
+    <div className={styles.backdrop} style={fadeStyle} aria-hidden="true">
       <img src="/annual-tree-clear.webp" alt="" width="1672" height="941" fetchPriority="high" />
       <img ref={checkSnowPhoto} className={styles.fade} data-active={showSnow} src="/annual-tree-snow.webp" alt="" width="1672" height="941" onLoad={() => setSnowPhotoReady(true)} />
     </div>
-    <div className={`${styles.snow} ${styles.fade}`} data-active={showSnow} data-scene-snow aria-hidden="true">
-      {flakes.map((style, index) => <span key={index} className={styles.flake} style={style} />)}
+    <div className={`${styles.snow} ${styles.fade}`} style={fadeStyle} data-active={showSnow} data-scene-snow aria-hidden="true">
+      {(showSnow || keepFlakes) && flakes}
     </div>
   </>;
 }
