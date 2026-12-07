@@ -2,12 +2,16 @@
 
 ## 날씨별 캐럴
 
-사용자 화면과 무대에서 사용하는 네 곡의 원곡은 보호기간이 만료됐다. 아래 녹음과 MIDI 편곡은 CC0로 공개됐으며, 사이트의 MP3 파일은 `public/carols/v1/`에 있다. [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/deed.ko)
+사용자 화면과 행사장 화면은 연주자가 이미 공개한 네 녹음을 재생한다. 원곡은 모두 19세기 이전 또는 19세기의 캐럴이다. 아래 권리 표시는 각 녹음에 적용된다.
 
-- **고요한 밤**은 Mystery Mammal의 녹음이다. [Silent Night 원본](https://commons.wikimedia.org/wiki/File:Mystery_Mammal_-_04_-_Silent_Night.ogg)
-- **징글벨**은 James Lord Pierpont의 곡을 Rabanus Flavus가 편곡한 MIDI로 제작했다. 이 사이트용 연주는 피아노와 종의 음색을 직접 합성해 만들었으며 CC0로 제공한다. [Jingle Bells MIDI 원본](https://commons.wikimedia.org/wiki/File:Jingle_Bells.mid)
-- **참 반가운 성도여**는 Mystery Mammal의 녹음이다. [O Come All Ye Faithful 원본](https://commons.wikimedia.org/wiki/File:Mystery_Mammal_-_05_-_O_Come_All_Ye_Faithful.ogg)
-- **곧 오소서 임마누엘**은 Mystery Mammal의 녹음이다. [O Come O Come Emmanuel 원본](https://commons.wikimedia.org/wiki/File:Mystery_Mammal_-_02_-_O_Come_O_Come_Emmanuel.ogg)
+| 곡 | 녹음 제작자 | 이용 조건과 원본 |
+| --- | --- | --- |
+| 고요한 밤 · Stille Nacht | Pracchia-78 | [제작자가 퍼블릭 도메인으로 공개한 녹음](https://commons.wikimedia.org/wiki/File:Franz_Xaver_Gruber_-_Stille_Nacht_-_Astro_del_Ciel.ogg) |
+| 그 맑고 환한 밤중에 · It Came Upon the Midnight Clear | Pracchia-78 | [퍼블릭 도메인 피아노 연주](https://commons.wikimedia.org/wiki/File:Richard_Storrs_Willis_-_It_Came_Upon_The_Midnight_Clear.ogg) |
+| 이새의 뿌리에서 · Es ist ein’ Ros’ entsprungen | Pracchia-78 | [퍼블릭 도메인 현악 연주](https://commons.wikimedia.org/wiki/File:Michael_Praetorius_-_Es_ist_ein%27_Ros%27_entsprungen.ogg) |
+| 오 거룩한 밤 · O Holy Night | Ken Gamble | [CC0 1.0으로 공개한 녹음](https://archive.org/details/OHolyNight_983) |
+
+`public/carols/v2/`의 MP3는 원본의 연주 속도와 음높이를 유지한다. 사이트 재생용으로 평균 음량을 약 −24 LUFS에 맞추고 곡 앞뒤에 짧은 페이드를 적용했다. 이 값은 사용자가 조절하는 볼륨과 별개다.
 
 ## 다른 자료
 

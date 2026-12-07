@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Menu, Music2, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
-import { createCarolPlaylist, snowCarol } from './scene-carols';
+import { createCarolPlaylist, snowCarol, type Carol } from './scene-carols';
 import styles from './SceneMusic.module.css';
 
 const PREFERENCES_KEY = 'kcc-stage-music-v1';
@@ -24,7 +24,7 @@ export default function SceneMusic({ snow, home = false, children }: { snow: boo
   const wantsPlayback = useRef(false);
   const hasPlayed = useRef(false);
   const [nextCarol] = useState(createCarolPlaylist);
-  const [trackTitle, setTrackTitle] = useState('');
+  const [track, setTrack] = useState<Carol | null>(null);
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(true);
   const [playing, setPlaying] = useState(false);
@@ -139,7 +139,7 @@ export default function SceneMusic({ snow, home = false, children }: { snow: boo
       if (advance || !source || snow !== (source === snowCarol.src)) {
         const next = nextCarol(snow);
         audio.src = next.src;
-        setTrackTitle(next.title);
+        setTrack(next);
       } else if (audio.error) {
         audio.load();
       }
@@ -176,6 +176,7 @@ export default function SceneMusic({ snow, home = false, children }: { snow: boo
   useEffect(() => { switchWeather(); }, [snow]);
 
   const quiet = muted || volume === 0;
+  const playbackState = !playing ? '일시정지' : quiet ? '음소거' : '재생 중';
   const firstPlay = !hasPlayed.current && !playing && !pending;
   const trigger = <button ref={triggerRef} type="button" className={styles.trigger} aria-controls={panelId} aria-expanded={open} aria-haspopup="dialog" aria-label={firstPlay ? '음악 켜기' : '배경음악 설정'} onClick={() => {
     setOpen(value => !value);
@@ -211,7 +212,8 @@ export default function SceneMusic({ snow, home = false, children }: { snow: boo
       </div>
       <div className={styles.volumeLabel}><label htmlFor={volumeId}>볼륨</label><output htmlFor={volumeId}>{volume}%</output></div>
       <input id={volumeId} className={styles.range} type="range" min="0" max="100" step="1" value={volume} disabled={Boolean(error)} onChange={event => setVolume(Number(event.target.value))} aria-valuetext={`${volume}%`} />
-      <p className={styles.status} role="status">{error || (pending ? '음악을 준비하고 있어요.' : playing ? `${trackTitle} · ${quiet ? '음소거' : '재생 중'}` : '재생 버튼을 누르면 음악이 시작돼요.')}</p>
+      <p className={styles.status} role="status">{error || (pending ? '음악을 준비하고 있어요.' : track ? `${track.title} · ${playbackState}` : '재생 버튼을 누르면 음악이 시작돼요.')}</p>
+      {track && <a className={styles.credit} href={track.sourceUrl} target="_blank" rel="noopener noreferrer">{track.artist} · 원본 연주</a>}
     </div> : null}
     {home ? trigger : <div className={styles.dock} role="group" aria-label="화면 메뉴">
       <div id={menuId} className={styles.items} hidden={!menuOpen} inert={!menuOpen} onClick={event => {

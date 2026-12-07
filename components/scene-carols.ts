@@ -1,10 +1,30 @@
-type Carol = { title: string; src: string };
+export type Carol = { title: string; artist: string; src: string; sourceUrl: string };
 
-export const snowCarol: Carol = { title: '고요한 밤', src: '/carols/v1/silent-night.mp3' };
+export const snowCarol: Carol = {
+  title: '고요한 밤',
+  artist: 'Pracchia-78',
+  src: '/carols/v2/silent-night.mp3',
+  sourceUrl: 'https://commons.wikimedia.org/wiki/File:Franz_Xaver_Gruber_-_Stille_Nacht_-_Astro_del_Ciel.ogg',
+};
 const clearCarols: readonly Carol[] = [
-  { title: '징글벨', src: '/carols/v1/jingle-bells.mp3' },
-  { title: '참 반가운 성도여', src: '/carols/v1/o-come-all-ye-faithful.mp3' },
-  { title: '곧 오소서 임마누엘', src: '/carols/v1/o-come-emmanuel.mp3' },
+  {
+    title: '그 맑고 환한 밤중에',
+    artist: 'Pracchia-78',
+    src: '/carols/v2/midnight-clear.mp3',
+    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Richard_Storrs_Willis_-_It_Came_Upon_The_Midnight_Clear.ogg',
+  },
+  {
+    title: '이새의 뿌리에서',
+    artist: 'Pracchia-78',
+    src: '/carols/v2/lo-how-a-rose.mp3',
+    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Michael_Praetorius_-_Es_ist_ein%27_Ros%27_entsprungen.ogg',
+  },
+  {
+    title: '오 거룩한 밤',
+    artist: 'Ken Gamble',
+    src: '/carols/v2/o-holy-night.mp3',
+    sourceUrl: 'https://archive.org/details/OHolyNight_983',
+  },
 ];
 
 export function createCarolPlaylist() {
