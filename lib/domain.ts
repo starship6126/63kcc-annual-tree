@@ -13,7 +13,7 @@ export interface Member extends Omit<Participant, 'attendsParty'> {
 }
 export interface StoredLetter extends Letter {
   authorId: string;
-  /** Permanent public-tree position. Private letters keep a previously assigned slot. */
+  /** Order assigned when a letter first becomes public. The slot survives later visibility changes. */
   treeSlot?: number;
   /** Legacy metadata only. This flag never grants operator access. */
   operatorReadable?: boolean;

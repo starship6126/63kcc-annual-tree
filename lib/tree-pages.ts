@@ -9,21 +9,12 @@ export function getTreePage<T>(items: readonly T[], requestedIndex: number) {
   return { items: items.slice(start, start + ORNAMENTS_PER_TREE), index, totalPages, total: items.length };
 }
 
-/** Fill one tree before the next, keeping each ornament on its saved branch when possible. */
+/** Saved slots determine order. Visible ornaments fill each tree from its top branch down. */
 export function arrangeTreeOrnaments<T extends { slot?: number }>(ornaments: readonly T[]) {
   const ordered = ornaments.map((ornament, index) => {
     const slot = ornament.slot;
     return { ornament, slot: slot !== undefined && Number.isSafeInteger(slot) && slot >= 0 ? slot : index };
   }).sort((a, b) => a.slot - b.slot);
 
-  let available: number[] = [];
-  return ordered.map(({ ornament, slot }, index) => {
-    const offset = index % ORNAMENTS_PER_TREE;
-    if (offset === 0) available = Array.from({ length: ORNAMENTS_PER_TREE }, (_, branch) => branch);
-    const treeStart = index - offset;
-    const preferred = available.indexOf(slot - treeStart);
-    // Ornaments saved on a later tree take this tree's first vacant branch.
-    const [branch] = available.splice(preferred === -1 ? 0 : preferred, 1);
-    return { ornament, branch };
-  });
+  return ordered.map(({ ornament }, index) => ({ ornament, branch: index % ORNAMENTS_PER_TREE }));
 }
