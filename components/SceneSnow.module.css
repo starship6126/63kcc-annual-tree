@@ -19,7 +19,7 @@
 .fade {
   opacity: 0;
   visibility: hidden;
-  transition: opacity 3s linear, visibility 0s linear 3s;
+  transition: opacity var(--tree-weather-fade) linear, visibility 0s linear var(--tree-weather-fade);
 }
 
 .fade[data-active="true"] {

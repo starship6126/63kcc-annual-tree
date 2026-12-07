@@ -67,14 +67,53 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 /* Main scene and the quiet frame around the tree. */
 .tree-viewport {
   --tree-scene-height: max(var(--tree-min-height, 0px), 100vh);
+  --tree-weather-fade: 3s;
   /* Both weather photographs and the sky mask are 1672 by 941. */
   --tree-scene-width: min(100vw, calc(var(--tree-scene-height) * 1672 / 941));
   --tree-scene-gutter: calc((100vw - var(--tree-scene-width)) / 2);
+  position: relative;
+  isolation: isolate;
   max-width: var(--tree-scene-width);
   margin-inline: auto;
 }
 @supports (height: 100dvh) {
   .tree-viewport { --tree-scene-height: max(var(--tree-min-height, 0px), 100dvh); }
+}
+.tree-edges { display: none; }
+@media (min-aspect-ratio: 1672 / 941) {
+  .tree-edges {
+    --edge-blur: clamp(8px, 1.5vh, 24px);
+    --edge-pad: calc(2 * var(--edge-blur));
+    --edge-feather: min(var(--tree-scene-gutter), var(--edge-pad));
+    position: absolute;
+    inset: 0 calc(0px - var(--tree-scene-gutter));
+    z-index: 1;
+    display: block;
+    overflow: hidden;
+    pointer-events: none;
+    mask-image: linear-gradient(to right,
+      black var(--tree-scene-gutter),
+      transparent calc(var(--tree-scene-gutter) + var(--edge-feather)),
+      transparent calc(100% - var(--tree-scene-gutter) - var(--edge-feather)),
+      black calc(100% - var(--tree-scene-gutter)));
+  }
+  .tree-edges::before, .tree-edges::after {
+    content: '';
+    position: absolute;
+    inset: calc(0px - var(--edge-pad));
+    /* Extend just the outer strips of the photograph, keeping the skyline at the same height. */
+    border: 0 solid transparent;
+    border-inline-width: calc(var(--tree-scene-gutter) + 2 * var(--edge-pad));
+    border-image-slice: 0 3%;
+    filter: blur(var(--edge-blur)) brightness(.9);
+  }
+  .tree-edges::before { border-image-source: url('/annual-tree-clear.webp'); }
+  .tree-edges::after {
+    border-image-source: url('/annual-tree-snow.webp');
+    opacity: 0;
+    transition: opacity var(--tree-weather-fade) linear;
+  }
+  .tree-viewport:has([data-scene-snow][data-active='true']) > .tree-edges::after { opacity: 1; }
 }
 .site-header {
   position: relative;

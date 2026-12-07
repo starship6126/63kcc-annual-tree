@@ -343,7 +343,8 @@ export default function StagePage() {
       <button type="button" aria-pressed={snow} onClick={() => setSnow(value => !value)}><Snowflake /><span>{snow ? '눈 끄기' : '눈 켜기'}</span></button>
       <button data-draw-trigger className="stage-plain-button" aria-busy={busy} disabled={busy || expired || !event} title={!event ? '참여자 정보를 불러오고 있어요.' : undefined} onClick={() => void startDraw()}>{busy ? '추첨 준비 중…' : !event ? '추첨 정보 불러오는 중…' : '럭키드로우'}</button>
       <button type="button" data-stage-fullscreen onClick={() => void fullscreen()} aria-label="전체화면 전환"><Expand /><span>전체화면</span></button>
-    </> : null}</StageMusic>{drawView ? <DrawScreen draw={drawView} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
+    </> : null}</StageMusic>{!drawView && <div className="tree-edges" aria-hidden="true" />}
+    {drawView ? <DrawScreen draw={drawView} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
     <StageAtmosphere />
     <SceneSnow enabled={snow} />
       <section className="stage-scene" aria-label="함께 채워가는 편지 트리">

@@ -257,7 +257,9 @@ export default function Home() {
   }
   const brand = <img className="home-kcc-logo" src="/kcc-mark-transparent.png" alt="KCC 본부 로고" width="404" height="440" />;
   if (isParticipant && !passwordSetupRequired && localDemo) return <DrawScreen draw={localDemo} demo backLabel="가상 체험을 마치고 트리로 돌아가기" onBack={() => setLocalDemo(null)} />;
-  return <main className={`home-page photo-home tree-viewport ${isParticipant ? 'home-participant' : 'home-entry'}`}>
+  return <div className="tree-viewport">
+    <div className="tree-edges" aria-hidden="true"><div className="scene-shade" /></div>
+    <main className={`home-page photo-home ${isParticipant ? 'home-participant' : 'home-entry'}`}>
     {isParticipant ? <a href="#main-content" className="skip-link">본문으로 건너뛰기</a> : null}
     <header className="site-header">
       {isParticipant ? <Link href="/" className="brand" aria-label="KCC 편지 트리 홈">{brand}</Link> : <div className="brand entry-brand">{brand}</div>}
@@ -310,7 +312,7 @@ export default function Home() {
     {isParticipant && !passwordSetupRequired && panel === 'letter' && selected ? <Modal title={selected.recipientId ? '비밀편지' : '전체편지'} onClose={() => { privateValidationEpoch.current += 1; selectedRef.current = null; setSelected(null); setPanel(null); }}><div className="letter-paper"><OrnamentIcon kind={selected.ornament} /><span className="letter-to">{selected.recipientId ? '지정한 수신자에게 전하는 편지' : '우리 모두에게'}</span><p>{selected.body}</p><span className="letter-signature">마음을 담아, {selectedAuthor || '익명의 누군가가'}</span></div></Modal> : null}
     {isParticipant && !passwordSetupRequired && panel === 'info' ? <InfoModal onClose={closeMenuDialog} /> : null}
     {event?.me && !passwordSetupRequired && panel === 'profile' ? <ProfileModal key={event.me.id} me={event.me} drawStarted={Boolean(event.draw)} onClose={closeMenuDialog} onSaved={profileSaved} onDeleted={accountDeleted} onRefresh={refresh} /> : null}
-  </main>;
+  </main></div>;
 }
 
 function JoinModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (me: Participant, mode: 'signup' | 'login') => void | Promise<void> }) {

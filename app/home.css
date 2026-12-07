@@ -13,11 +13,18 @@
   color: var(--text);
 }
 @media (orientation: portrait) {
-  .photo-home.home-participant { --tree-min-height: 560px; }
-  .photo-home.home-entry { --tree-min-height: 360px; }
+  .tree-viewport:has(> .home-participant) { --tree-min-height: 560px; }
+  .tree-viewport:has(> .home-entry) { --tree-min-height: 360px; }
 }
 .photo-home.home-page .winter-scene { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; max-height: none; overflow: hidden; overflow: clip; background: #041316; }
-.photo-home.home-page .scene-shade { position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, rgba(2,14,18,.38), transparent 40%), linear-gradient(0deg, rgba(2,10,14,.55), transparent 18%); pointer-events: none; }
+.tree-edges > .scene-shade { --shade-start: var(--tree-scene-gutter); }
+.photo-home.home-page .scene-shade, .tree-edges > .scene-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(90deg, rgba(2,14,18,.38) var(--shade-start, 0px), transparent calc(var(--shade-start, 0px) + var(--tree-scene-width) * .4)), linear-gradient(0deg, rgba(2,10,14,.55), transparent 18%);
+  pointer-events: none;
+}
 .photo-home.home-page .site-header { position: absolute; inset: 0 0 auto; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 20px; height: 76px; min-height: 0; padding: 12px 5%; border: 0; background: transparent; pointer-events: none; }
 .photo-home.home-page .site-header > * { pointer-events: auto; }
 .photo-home.home-page .brand { min-width: 44px; min-height: 44px; }
