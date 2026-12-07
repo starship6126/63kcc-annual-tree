@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Expand, Snowflake } from 'lucide-react';
 import type { Draw, EventView, Letter } from '../../lib/types';
 import { ornamentPosition } from '../../lib/ornament-layout';
-import { getOrnamentTreePage, getOrnamentTreePageIndex, ORNAMENTS_PER_TREE } from '../../lib/tree-pages';
+import { arrangeTreeOrnaments, getTreePage, ORNAMENTS_PER_TREE } from '../../lib/tree-pages';
 import { getPresentationLimits, paginateLetter, shouldAutoPresentDraw } from '../../lib/presentation';
 import { api, ApiError } from '../../components/api';
 import { fetchPublicTree, isCurrentPublicRead, POLL_INTERVALS, PUBLIC_TREE_HOLD_MS, publicPollAllowed, publicTreeUpdate } from '../../components/public-tree-client';
@@ -277,7 +277,9 @@ export default function StagePage() {
     try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
     catch { setError('브라우저의 전체화면 기능을 사용해주세요.'); }
   }, []);
-  const tree = getOrnamentTreePage(event?.ornaments ?? [], treePageIndex);
+  const ornaments = useMemo(() => arrangeTreeOrnaments(event?.ornaments ?? []), [event?.ornaments]);
+  const selectedIndex = selectedLetterId ? ornaments.findIndex(({ ornament }) => ornament.id === selectedLetterId) : -1;
+  const tree = getTreePage(ornaments, selectedIndex >= 0 ? Math.floor(selectedIndex / ORNAMENTS_PER_TREE) : treePageIndex);
   useEffect(() => { setTreePageIndex(tree.index); }, [tree.index]);
   const publicLetters = useMemo(() => new Map(letters.map(letter => [letter.id, letter])), [letters]);
   const activeLetter = selectedLetterId ? letters.find(letter => letter.id === selectedLetterId) : null;
@@ -326,11 +328,7 @@ export default function StagePage() {
   }, [activeLetter?.id, Boolean(drawView)]);
   const selectLetter = useCallback((id: string | null, page = 0) => {
     setSelectedLetterId(id); setLetterPage(page);
-    if (id) {
-      const ornament = event?.ornaments.find(ornament => ornament.id === id);
-      if (ornament) setTreePageIndex(getOrnamentTreePageIndex(event?.ornaments ?? [], ornament.slot));
-    }
-  }, [event?.ornaments]);
+  }, []);
   useEffect(() => {
     function onKeyDown(key: KeyboardEvent) {
       const target = key.target;
@@ -356,7 +354,6 @@ export default function StagePage() {
   }, [activeLetter, adminLoginOpen, drawView, fullscreen, isExpired, letterIndex, letters, pageIndex, pages.length, presentationLimits, selectLetter]);
 
   const expired = event?.phase === 'expired';
-  const ornaments = tree.items;
   const changeTree = (index: number) => { setSelectedLetterId(null); setLetterPage(0); setTreePageIndex(index); };
   return <><StageMusic>{!drawView ? <>
       {tree.totalPages > 1 ? <div className="stage-tree-pager" role="group" aria-label="트리 넘기기"><button type="button" disabled={tree.index === 0} onClick={() => changeTree(tree.index - 1)} aria-label="이전 트리"><ArrowLeft /></button><span aria-live="polite">{tree.index + 1} / {tree.totalPages}</span><button type="button" disabled={tree.index === tree.totalPages - 1} onClick={() => changeTree(tree.index + 1)} aria-label="다음 트리"><ArrowRight /></button></div> : null}
@@ -369,12 +366,11 @@ export default function StagePage() {
       <section ref={sceneRef} className="stage-scene" aria-label="함께 채워가는 편지 트리">
         <div className="stage-tree-frame" style={treeFrameSize ?? undefined}>
           <div className="stage-ornaments" aria-label="트리에 걸린 편지 장식">
-            {ornaments.map((letter, index) => {
+            {tree.items.map(({ ornament: letter, branch }) => {
               const author = ornamentAuthorText(letter);
-              const slot = letter.slot ?? tree.slotPage * ORNAMENTS_PER_TREE + index;
               const canRead = Boolean(event?.readingOpen && publicLetters.has(letter.id));
-              const label = author ? `${author} 님의` : `${slot + 1}번째`;
-              return <button key={letter.id} data-ornament-id={letter.id} className="tree-ornament stage-ornament" style={stageOrnamentPosition(slot % ORNAMENTS_PER_TREE, ORNAMENTS_PER_TREE, letter.id)}
+              const label = author ? `${author} 님의` : `${tree.index * ORNAMENTS_PER_TREE + branch + 1}번째`;
+              return <button key={letter.id} data-ornament-id={letter.id} className="tree-ornament stage-ornament" style={stageOrnamentPosition(branch, ORNAMENTS_PER_TREE, letter.id)}
                 disabled={!canRead} onClick={() => { if (canRead) selectLetter(letter.id); }} title={author} aria-label={`${label} ${canRead ? '전체편지 읽기' : '편지 장식'}`}>
                 <StageOrnament kind={letter.ornament} /><OrnamentAuthorLabel author={letter} className="stage-ornament-label" />
               </button>;

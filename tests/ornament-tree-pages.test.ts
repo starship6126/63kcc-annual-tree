@@ -1,50 +1,69 @@
 import { describe, expect, it } from 'vitest';
-import { getOrnamentTreePage, getOrnamentTreePageIndex } from '../lib/tree-pages';
+import { arrangeTreeOrnaments, getTreePage, ORNAMENTS_PER_TREE } from '../lib/tree-pages';
 
-describe('persistent ornament slot pages', () => {
-  it('keeps every ornament in its reserved slot when more ornaments arrive', () => {
-    const first = [{ id: 'first', slot: 0 }];
-    const appended = [...first, ...Array.from({ length: 49 }, (_, index) => ({ id: `next-${index}`, slot: index + 1 }))];
-    expect(getOrnamentTreePage(first, 0).items[0]).toBe(first[0]);
-    expect(getOrnamentTreePage(appended, 0).items[0]).toBe(first[0]);
-    expect(getOrnamentTreePage(appended, 0).items.map(item => item.slot)).toEqual(Array.from({ length: 24 }, (_, index) => index));
-    expect(getOrnamentTreePage(appended, 2).items.map(item => item.slot)).toEqual([48, 49]);
+function ornamentsAt(slots: number[]) {
+  return slots.map(slot => ({ id: `letter-${slot}`, slot }));
+}
+
+describe('visible ornament placement', () => {
+  it('brings overflow onto a partly filled tree and preserves its occupied branches', () => {
+    const residents = ornamentsAt(Array.from({ length: 14 }, (_, i) => 10 + i));
+    const overflow = ornamentsAt([24, 49]);
+    const visible = Object.freeze([...residents, ...overflow].reverse().map(item => Object.freeze(item)));
+    const placements = arrangeTreeOrnaments(visible);
+    const page = getTreePage(placements, 1);
+
+    expect(page).toMatchObject({ index: 0, totalPages: 1, total: 16 });
+    expect(page.items).toEqual([
+      ...residents.map(ornament => ({ ornament, branch: ornament.slot })),
+      { ornament: overflow[0], branch: 0 },
+      { ornament: overflow[1], branch: 1 },
+    ]);
+    expect(page.items[0].ornament).toBe(visible[visible.length - 1]);
   });
 
-  it('leaves deleted/hidden slot holes and skips entirely empty trees without moving remaining slots', () => {
-    const ornaments = [{ id: 'later', slot: 25 }, { id: 'first', slot: 1 }, { id: 'last', slot: 73 }];
-    const frozen = ornaments.map(item => ({ ...item }));
-    const pages = [0, 1, 2].map(index => getOrnamentTreePage(ornaments, index));
-    expect(pages.map(page => page.slotPage)).toEqual([0, 1, 3]);
-    expect(pages.map(page => page.items.map(item => item.slot))).toEqual([[1], [25], [73]]);
-    expect(pages.map(page => page.totalPages)).toEqual([3, 3, 3]);
-    expect(pages.map(page => page.total)).toEqual([3, 3, 3]);
-    expect(ornaments).toEqual(frozen);
-    expect(getOrnamentTreePageIndex(ornaments, 73)).toBe(2);
-    expect(getOrnamentTreePageIndex(ornaments, 26)).toBe(1);
-    expect(getOrnamentTreePageIndex(ornaments, 48)).toBe(0);
+  it.each([0, 1, 23, 24, 25, 47, 48, 49, 72, 73])('packs %i visible ornaments across sparse saved slots', count => {
+    const visible = ornamentsAt(Array.from({ length: count }, (_, i) => i * 25 + 5));
+    const placements = arrangeTreeOrnaments(visible);
+    const pages = Math.max(1, Math.ceil(count / ORNAMENTS_PER_TREE));
+    for (let index = 0; index < pages; index++) {
+      const page = getTreePage(placements, index);
+      expect(page.totalPages).toBe(pages);
+      expect(page.items).toHaveLength(Math.min(ORNAMENTS_PER_TREE, count - index * ORNAMENTS_PER_TREE));
+      const branches = page.items.map(item => item.branch);
+      expect(new Set(branches).size).toBe(branches.length);
+      expect(branches.every(branch => branch >= 0 && branch < ORNAMENTS_PER_TREE)).toBe(true);
+    }
+    expect(placements.map(entry => entry.ornament)).toEqual(visible);
   });
 
-  it('orders each tree by saved slot rather than letter creation or publication time', () => {
-    const ornaments = Object.freeze([Object.freeze({ slot: 3 }), Object.freeze({ slot: 0 }), Object.freeze({ slot: 2 })]);
-    expect(getOrnamentTreePage(ornaments, 0).items.map(item => item.slot)).toEqual([0, 2, 3]);
-    expect(ornaments.map(item => item.slot)).toEqual([3, 0, 2]);
+  it('keeps existing placements when new ornaments fill gaps and start another tree', () => {
+    const initial = ornamentsAt([3, 9, 19, 24, 27]);
+    const appended = [...initial, ...ornamentsAt(Array.from({ length: 20 }, (_, i) => i + 30))];
+    const placements = arrangeTreeOrnaments(appended);
+    expect(placements.slice(0, initial.length)).toEqual(arrangeTreeOrnaments(initial));
+    expect(getTreePage(placements, 0).items).toHaveLength(24);
+    expect(getTreePage(placements, 1).items).toEqual([{ ornament: appended[24], branch: 0 }]);
   });
 
-  it('returns one empty usable tree after deletion of all public letters', () => {
-    expect(getOrnamentTreePage([], 5)).toEqual({ items: [], index: 0, slotPage: 0, totalPages: 1, total: 0 });
-    expect(getOrnamentTreePageIndex([], 0)).toBe(0);
+  it('fills a newly vacant branch from the second tree and clamps the page when that tree empties', () => {
+    const visible = ornamentsAt(Array.from({ length: 25 }, (_, i) => i));
+    const first = arrangeTreeOrnaments(visible);
+    const remaining = arrangeTreeOrnaments(visible.filter(ornament => ornament.slot !== 7));
+    const page = getTreePage(remaining, 1);
+    expect(page).toMatchObject({ index: 0, totalPages: 1, total: 24 });
+    expect(page.items.slice(0, -1)).toEqual(first.slice(0, 24).filter(entry => entry.branch !== 7));
+    expect(page.items.at(-1)).toEqual({ ornament: visible[24], branch: 7 });
+    expect(getTreePage(first, 1).items).toEqual([{ ornament: visible[24], branch: 0 }]);
   });
 
-  it('supports legacy client payloads until all callers receive explicit slots', () => {
-    const legacy = [{ id: 'legacy' }, { id: 'invalid', slot: -1 }, { id: 'invalid-number', slot: NaN }];
-    expect(getOrnamentTreePage(legacy, 0).items).toEqual(legacy);
-    expect(getOrnamentTreePageIndex(legacy, NaN)).toBe(0);
-  });
-
-  it.each([[-1, 0], [1.8, 1], [Infinity, 0], [NaN, 0], [99, 2]])('clamps requested page %s', (requested, expected) => {
-    const page = getOrnamentTreePage([{ slot: 0 }, { slot: 24 }, { slot: 48 }], requested);
-    expect(page.index).toBe(expected);
-    expect(page.slotPage).toBe(expected);
+  it('gives missing, invalid and duplicate legacy slots distinct branches without changing the input', () => {
+    const visible = [{ id: 'no slot' }, { id: 'negative', slot: -8 }, { id: 'invalid', slot: NaN },
+      { id: 'duplicate', slot: 0 }, { id: 'distant', slot: Number.MAX_SAFE_INTEGER - 1 }];
+    const original = structuredClone(visible);
+    const placed = arrangeTreeOrnaments(visible);
+    expect(visible).toEqual(original);
+    expect(placed.map(entry => entry.ornament.id)).toEqual(['no slot', 'duplicate', 'negative', 'invalid', 'distant']);
+    expect(new Set(placed.map(entry => entry.branch)).size).toBe(5);
   });
 });

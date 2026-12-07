@@ -66,5 +66,5 @@
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .panel .pager { padding-bottom: 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 .pager button { display: grid; flex: 0 0 44px; width: 44px; min-height: 44px; padding: 10px; place-items: center; }
-.pager button:disabled { opacity: .35; cursor: default; }
+.pager button:disabled { visibility: hidden; }
 .pager > span { min-width: 52px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; text-align: center; font-variant-numeric: tabular-nums; }

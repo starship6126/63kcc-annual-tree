@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, Check, ChevronRight, Gift, LockKeyhole, LogOut, Mail, PenLine, ShieldCheck, Users } from 'lucide-react';
 import type { Draw, EventView, Letter, Ornament, Participant, Person, Ticket } from '../lib/types';
 import { api, ApiError } from '../components/api';
@@ -14,7 +14,7 @@ import StageAtmosphere from '../components/StageAtmosphere';
 import HomeSceneMenu, { TreePager } from '../components/HomeSceneMenu';
 import ProfileModal from '../components/ProfileModal';
 import { SceneSnow, useSceneSnow } from '../components/SceneSnow';
-import { getOrnamentTreePage, ORNAMENTS_PER_TREE } from '../lib/tree-pages';
+import { arrangeTreeOrnaments, getTreePage, ORNAMENTS_PER_TREE } from '../lib/tree-pages';
 import './home.css';
 import { Modal, OrnamentAuthorLabel, OrnamentIcon, ornamentAuthorText, ornamentKinds, ornamentNames } from '../components/ui';
 
@@ -78,7 +78,7 @@ export default function Home() {
       if (expired) expireView();
       else {
         setEvent(next);
-        setTreeIndex(index => getOrnamentTreePage(next.ornaments, index).index);
+        setTreeIndex(index => getTreePage(next.ornaments, index).index);
         const current = selectedRef.current;
         const closeCurrent = () => {
           setSelected(null); selectedRef.current = null;
@@ -123,7 +123,7 @@ export default function Home() {
       if (update.kind === 'confirm') { void refresh(); return; }
       if (update.kind !== 'merge') return;
       viewRef.current = update.view; setEvent(update.view);
-      setTreeIndex(index => getOrnamentTreePage(update.view.ornaments, index).index);
+      setTreeIndex(index => getTreePage(update.view.ornaments, index).index);
       const current = selectedRef.current;
       if (current && !current.recipientId && !update.view.ornaments.some(ornament => ornament.id === current.id)) {
         selectedRef.current = null; setSelected(null); setPanel(value => value === 'letter' ? null : value);
@@ -165,7 +165,8 @@ export default function Home() {
   const phase = event?.phase || 'upcoming';
   const isParticipant = Boolean(event?.me);
   const inboxCount = isParticipant ? Math.max(0, event?.inboxCount ?? 0) : 0;
-  const treePage = getOrnamentTreePage(event?.ornaments ?? [], treeIndex);
+  const ornaments = useMemo(() => arrangeTreeOrnaments(event?.ornaments ?? []), [event?.ornaments]);
+  const treePage = getTreePage(ornaments, treeIndex);
   const treePager = { index: treePage.index, totalPages: treePage.totalPages, onChange: setTreeIndex };
   const selectedAuthor = selected?.recipientId === null
     ? ornamentAuthorText(event?.ornaments.find(ornament => ornament.id === selected.id))
@@ -277,12 +278,11 @@ export default function Home() {
         <h1 id="event-title">애뉴얼파티</h1>
       </div>
       <div className="photo-tree-frame" role="group" aria-label="편지 트리"><div className="photo-tree-ornaments">
-        {treePage.items.map((ornament, localIndex) => {
-          const slot = ornament.slot ?? treePage.slotPage * ORNAMENTS_PER_TREE + localIndex;
+        {treePage.items.map(({ ornament, branch }) => {
           const author = ornamentAuthorText(ornament);
           const label = `${author ? `${author} 님의 ` : ''}${ornamentNames[ornament.ornament]} 편지`;
           return <button key={ornament.id} type="button" className="tree-ornament photo-tree-ornament"
-            style={photoOrnamentPosition(slot % ORNAMENTS_PER_TREE, ORNAMENTS_PER_TREE, ornament.id)}
+            style={photoOrnamentPosition(branch, ORNAMENTS_PER_TREE, ornament.id)}
             title={author} aria-label={`${label} ${isParticipant ? '열기' : '가입 또는 로그인 후 열기'}`}
             onClick={() => { void read(ornament.id); }}>
             <StageOrnament kind={ornament.ornament} />
