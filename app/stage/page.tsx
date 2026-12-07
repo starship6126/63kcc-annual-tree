@@ -13,7 +13,7 @@ import { Modal, OrnamentAuthorLabel, OrnamentIcon, ornamentAuthorText } from '..
 import DrawScreen from '../../components/DrawScreen';
 import StageAtmosphere from '../../components/StageAtmosphere';
 import StageOrnament from '../../components/StageOrnament';
-import StageMusic from '../../components/StageMusic';
+import SceneMusic from '../../components/SceneMusic';
 import { SceneSnow, useSceneSnow } from '../../components/SceneSnow';
 import './stage.css';
 
@@ -338,12 +338,12 @@ export default function StagePage() {
 
   const expired = event?.phase === 'expired';
   const changeTree = (index: number) => { setSelectedLetterId(null); setLetterPage(0); setTreePageIndex(index); };
-  return <div className={drawView ? undefined : 'tree-viewport'}><StageMusic>{!drawView ? <>
+  return <div className={drawView ? undefined : 'tree-viewport'}><SceneMusic snow={snow}>{!drawView ? <>
       {tree.totalPages > 1 ? <div className="stage-tree-pager" role="group" aria-label="트리 넘기기"><button type="button" disabled={tree.index === 0} onClick={() => changeTree(tree.index - 1)} aria-label="이전 트리"><ArrowLeft /></button><span aria-live="polite">{tree.index + 1} / {tree.totalPages}</span><button type="button" disabled={tree.index === tree.totalPages - 1} onClick={() => changeTree(tree.index + 1)} aria-label="다음 트리"><ArrowRight /></button></div> : null}
       <button type="button" aria-pressed={snow} onClick={() => setSnow(value => !value)}><Snowflake /><span>{snow ? '눈 끄기' : '눈 켜기'}</span></button>
       <button data-draw-trigger className="stage-plain-button" aria-busy={busy} disabled={busy || expired || !event} title={!event ? '참여자 정보를 불러오고 있어요.' : undefined} onClick={() => void startDraw()}>{busy ? '추첨 준비 중…' : !event ? '추첨 정보 불러오는 중…' : '럭키드로우'}</button>
       <button type="button" data-stage-fullscreen onClick={() => void fullscreen()} aria-label="전체화면 전환"><Expand /><span>전체화면</span></button>
-    </> : null}</StageMusic>{!drawView && <div className="tree-edges" aria-hidden="true" />}
+    </> : null}</SceneMusic>{!drawView && <div className="tree-edges" aria-hidden="true" />}
     {drawView ? <DrawScreen draw={drawView} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
     <StageAtmosphere />
     <SceneSnow enabled={snow} />

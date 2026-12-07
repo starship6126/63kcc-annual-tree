@@ -14,6 +14,12 @@
   font-size: 14px;
 }
 .root audio { display: none; }
+.home {
+  --music-bottom: max(16px, env(safe-area-inset-bottom));
+  left: calc(var(--tree-scene-gutter, 0px) + max(16px, env(safe-area-inset-left)));
+  right: auto;
+}
+.home .panel { left: 0; right: auto; }
 .root ~ :global(.draw-screen) {
   padding-bottom: calc(max(clamp(8px, 2vmin, 24px), env(safe-area-inset-bottom)) + 60px);
 }

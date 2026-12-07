@@ -1,5 +1,16 @@
 # 이미지와 음악 출처
 
+## 날씨별 캐럴
+
+사용자 화면과 무대에서 사용하는 네 곡의 원곡은 보호기간이 만료됐다. 아래 녹음과 MIDI 편곡은 CC0로 공개됐으며, 사이트의 MP3 파일은 `public/carols/v1/`에 있다. [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/deed.ko)
+
+- **고요한 밤**은 Mystery Mammal의 녹음이다. [Silent Night 원본](https://commons.wikimedia.org/wiki/File:Mystery_Mammal_-_04_-_Silent_Night.ogg)
+- **징글벨**은 James Lord Pierpont의 곡을 Rabanus Flavus가 편곡한 MIDI로 제작했다. 이 사이트용 연주는 피아노와 종의 음색을 직접 합성해 만들었으며 CC0로 제공한다. [Jingle Bells MIDI 원본](https://commons.wikimedia.org/wiki/File:Jingle_Bells.mid)
+- **참 반가운 성도여**는 Mystery Mammal의 녹음이다. [O Come All Ye Faithful 원본](https://commons.wikimedia.org/wiki/File:Mystery_Mammal_-_05_-_O_Come_All_Ye_Faithful.ogg)
+- **곧 오소서 임마누엘**은 Mystery Mammal의 녹음이다. [O Come O Come Emmanuel 원본](https://commons.wikimedia.org/wiki/File:Mystery_Mammal_-_02_-_O_Come_O_Come_Emmanuel.ogg)
+
+## 다른 자료
+
 - `public/kcc-mark.jpg`: 사용자 Google Drive의 **공용 파일/로고/KCC마크.jpeg**. [원본 파일](https://drive.google.com/file/d/1K2GSnjHrowUm9XJ2Oo14_0dT7GGX7L2J/view)을 사용자의 재사용 승인에 따라 수정 없이 복사했다. 원본 크기는 404×440이다. 출처 기록과 투명 로고 자산의 원본으로 보관하며 직접 화면에 표시하지 않는다. 별도 성균관대학교 로고는 사용하지 않았다.
 - `public/kcc-mark-transparent.png`: 위 KCC 원본 마크를 이미지 편집 도구로 배경 제거한 투명 PNG. 삼각 외곽과 내부 선의 형태를 원본과 비교해 확인하고, 바깥 흰 배경과 내부 빈 공간을 투명하게 처리했다. 사용자 홈 왼쪽 위에서 배경 상자 없이 표시하며 어두운 야경 위에서 보이도록 CSS로 흰색 반전한다. 원본 JPG는 유지한다.
 - `public/full-moon.webp`: 사용자 홈과 TV 버전의 하늘에 별도로 표시하는 보름달 자산. 새로 생성한 따뜻한 아이보리 월면과 얇은 후광을 투명 배경으로 보존하고 512×512 WebP로 축소·형식 변환했다. 원본 밤·트리 사진은 수정하지 않았다. 공통 트리 마스크 안에서 산타보다 뒤, 트리 왼쪽 위에 정적으로 배치하며, 휴대폰·가로가 넓은 화면에서 위치와 크기를 조절한다. 달 버튼에서는 제작자의 정적 편지를 열 수 있다.

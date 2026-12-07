@@ -1,13 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Menu, Music2, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
-import styles from './StageMusic.module.css';
+import { createCarolPlaylist, snowCarol } from './scene-carols';
+import styles from './SceneMusic.module.css';
 
 const PREFERENCES_KEY = 'kcc-stage-music-v1';
 type AudioGraph = { context: AudioContext; source: MediaElementAudioSourceNode; gain: GainNode };
 
-export default function StageMusic({ children }: { children?: ReactNode }) {
+export default function SceneMusic({ snow, home = false, children }: { snow: boolean; home?: boolean; children?: ReactNode }) {
   const menuId = useId();
   const panelId = useId();
   const titleId = useId();
@@ -20,8 +21,10 @@ export default function StageMusic({ children }: { children?: ReactNode }) {
   const graphRef = useRef<AudioGraph | null>(null);
   const mounted = useRef(false);
   const playAttempt = useRef(0);
-  const hasRequestedPlayback = useRef(false);
+  const wantsPlayback = useRef(false);
   const hasPlayed = useRef(false);
+  const [nextCarol] = useState(createCarolPlaylist);
+  const [trackTitle, setTrackTitle] = useState('');
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(true);
   const [playing, setPlaying] = useState(false);
@@ -42,14 +45,18 @@ export default function StageMusic({ children }: { children?: ReactNode }) {
     const audio = audioRef.current;
     return () => {
       mounted.current = false;
+      wantsPlayback.current = false;
       playAttempt.current++;
       audio?.pause();
-      // Release an active media request on navigation, never on a panel close.
-      if (audio && hasRequestedPlayback.current) audio.load();
+      if (audio?.hasAttribute('src')) {
+        audio.removeAttribute('src');
+        audio.load();
+      }
       const graph = graphRef.current;
       if (graph) {
         graph.source.disconnect(); graph.gain.disconnect();
         void graph.context.close().catch(() => {});
+        graphRef.current = null;
       }
     };
   }, []);
@@ -87,7 +94,7 @@ export default function StageMusic({ children }: { children?: ReactNode }) {
       // A native letter dialog owns Escape while the dock is inert behind it.
       if (document.querySelector('dialog[open]')) return;
       const withinDock = event.target instanceof Node && rootRef.current?.contains(event.target);
-      if (event.key === 'Escape' && (open || withinDock)) {
+      if (event.key === 'Escape' && (open || (!home && withinDock))) {
         event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation();
         if (open) close(); else hideMenu();
       } else if (withinDock && ['f', 'F', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
@@ -98,7 +105,7 @@ export default function StageMusic({ children }: { children?: ReactNode }) {
     document.addEventListener('pointerdown', outside);
     window.addEventListener('keydown', keydown, true);
     return () => { document.removeEventListener('pointerdown', outside); window.removeEventListener('keydown', keydown, true); };
-  }, [open, menuOpen, close, hideMenu]);
+  }, [open, menuOpen, close, hideMenu, home]);
 
   function audioGraph(audio: HTMLAudioElement): AudioGraph | null {
     if (graphRef.current) return graphRef.current;
@@ -121,14 +128,21 @@ export default function StageMusic({ children }: { children?: ReactNode }) {
     }
   }
 
-  async function play() {
+  async function play(advance = false) {
     const audio = audioRef.current;
     if (!audio) return;
     const attempt = ++playAttempt.current;
-    hasRequestedPlayback.current = true;
+    wantsPlayback.current = true;
     setPending(true); setError('');
     try {
-      if (audio.error) audio.load();
+      const source = audio.getAttribute('src');
+      if (advance || !source || snow !== (source === snowCarol.src)) {
+        const next = nextCarol(snow);
+        audio.src = next.src;
+        setTrackTitle(next.title);
+      } else if (audio.error) {
+        audio.load();
+      }
       const graph = audioGraph(audio);
       const resume = graph && graph.context.state !== 'running' ? graph.context.resume() : Promise.resolve();
       // Both calls happen in the gesture, before awaiting either promise.
@@ -139,6 +153,7 @@ export default function StageMusic({ children }: { children?: ReactNode }) {
       }
     } catch (reason) {
       if (mounted.current && playAttempt.current === attempt) {
+        wantsPlayback.current = false;
         audio.pause();
         setPlaying(false);
         setError(reason instanceof DOMException && reason.name === 'NotAllowedError' ? '브라우저가 재생을 막았어요. 다시 눌러주세요.' : '음악을 불러오지 못했어요. 다시 시도해 주세요.');
@@ -149,17 +164,41 @@ export default function StageMusic({ children }: { children?: ReactNode }) {
   }
 
   function pause() {
+    wantsPlayback.current = false;
     playAttempt.current++;
     audioRef.current?.pause();
     setPlaying(false); setPending(false);
   }
 
+  const switchWeather = useEffectEvent(() => {
+    if (wantsPlayback.current) void play();
+  });
+  useEffect(() => { switchWeather(); }, [snow]);
+
   const quiet = muted || volume === 0;
-  return <div ref={rootRef} className={styles.root} data-stage-dock-open={menuOpen ? 'true' : 'false'} data-stage-music-open={open ? 'true' : 'false'}>
-    <audio ref={audioRef} src="/winter-night.mp3" loop preload="none" aria-hidden="true"
+  const firstPlay = !hasPlayed.current && !playing && !pending;
+  const trigger = <button ref={triggerRef} type="button" className={styles.trigger} aria-controls={panelId} aria-expanded={open} aria-haspopup="dialog" aria-label={firstPlay ? '음악 켜기' : '배경음악 설정'} onClick={() => {
+    setOpen(value => !value);
+    if (firstPlay) void play();
+  }}>
+    {playing && quiet ? <VolumeX aria-hidden="true" /> : <Music2 aria-hidden="true" />}<span>{firstPlay ? '음악 켜기' : '배경음악'}</span>
+  </button>;
+  return <div ref={rootRef} className={home ? `${styles.root} ${styles.home}` : styles.root} data-stage-dock-open={home ? undefined : menuOpen} data-stage-music-open={open}>
+    <audio ref={audioRef} loop={snow} preload="none" aria-hidden="true"
       onPlaying={() => { if (mounted.current) { hasPlayed.current = true; setPlaying(!audioRef.current?.paused); } }}
-      onPause={() => { if (mounted.current) setPlaying(false); }}
-      onError={() => { if (mounted.current) { setPlaying(false); setPending(false); setError('음악을 불러오지 못했어요. 다시 시도해 주세요.'); } }} />
+      onPause={({ currentTarget: audio }) => {
+        if (mounted.current && audio.paused) {
+          setPlaying(false);
+          if (!audio.ended) wantsPlayback.current = false;
+        }
+      }}
+      onEnded={() => { if (wantsPlayback.current) void play(true); }}
+      onError={({ currentTarget: audio }) => {
+        if (mounted.current && audio.error) {
+          wantsPlayback.current = false;
+          setPlaying(false); setPending(false); setError('음악을 불러오지 못했어요. 다시 시도해 주세요.');
+        }
+      }} />
     {open ? <div ref={panelRef} id={panelId} className={styles.panel} role="dialog" aria-modal="false" aria-labelledby={titleId}>
       <div className={styles.heading}><h2 id={titleId}>배경음악</h2><button type="button" className={styles.iconButton} onClick={close} aria-label="음악 설정 닫기"><X aria-hidden="true" /></button></div>
       <div className={styles.controls}>
@@ -172,23 +211,18 @@ export default function StageMusic({ children }: { children?: ReactNode }) {
       </div>
       <div className={styles.volumeLabel}><label htmlFor={volumeId}>볼륨</label><output htmlFor={volumeId}>{volume}%</output></div>
       <input id={volumeId} className={styles.range} type="range" min="0" max="100" step="1" value={volume} disabled={Boolean(error)} onChange={event => setVolume(Number(event.target.value))} aria-valuetext={`${volume}%`} />
-      <p className={styles.status} role="status">{error || (pending ? '음악을 준비하고 있어요.' : quiet ? '음소거 상태예요.' : playing ? '겨울밤의 음악이 흐르고 있어요.' : '재생 버튼을 누르면 음악이 시작돼요.')}</p>
+      <p className={styles.status} role="status">{error || (pending ? '음악을 준비하고 있어요.' : playing ? `${trackTitle} · ${quiet ? '음소거' : '재생 중'}` : '재생 버튼을 누르면 음악이 시작돼요.')}</p>
     </div> : null}
-    <div className={styles.dock} role="group" aria-label="화면 메뉴">
+    {home ? trigger : <div className={styles.dock} role="group" aria-label="화면 메뉴">
       <div id={menuId} className={styles.items} hidden={!menuOpen} inert={!menuOpen} onClick={event => {
         if (event.target instanceof Element && event.target.closest('button') !== triggerRef.current) setOpen(false);
       }}>
-    <button ref={triggerRef} type="button" className={styles.trigger} aria-controls={panelId} aria-expanded={open} aria-haspopup="dialog" aria-label={!hasPlayed.current && !playing && !pending ? '음악 켜기' : '배경음악 설정'} onClick={() => {
-      setOpen(value => !value);
-      if (!hasPlayed.current && !playing && !pending) void play();
-    }}>
-      {playing && quiet ? <VolumeX aria-hidden="true" /> : <Music2 aria-hidden="true" />}<span>{!hasPlayed.current && !playing && !pending ? '음악 켜기' : '배경음악'}</span>
-    </button>
+        {trigger}
         {children}
       </div>
       <button ref={menuToggleRef} type="button" className={styles.menuToggle} aria-label={menuOpen ? '화면 메뉴 숨기기' : '화면 메뉴 보이기'} aria-controls={menuId} aria-expanded={menuOpen} onClick={() => {
         if (menuOpen) hideMenu(); else setMenuOpen(true);
       }}>{menuOpen ? <ChevronDown aria-hidden="true" /> : <Menu aria-hidden="true" />}</button>
-    </div>
+    </div>}
   </div>;
 }
