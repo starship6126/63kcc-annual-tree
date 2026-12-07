@@ -24,6 +24,14 @@ afterEach(async () => {
 });
 
 describe('event database', () => {
+  it('keeps a production database closed until an operator imports it and then reads the imported snapshot', async () => {
+    const db = connect();
+    await expect(tursoAdapter(db).read()).rejects.toThrow('operator restore');
+    const original = fixture();
+    await initializeEventDatabase(db, original);
+    expect((await tursoAdapter(db).read()).state).toEqual(original);
+  });
+
   it('imports the original private snapshot once, keeping sessions, private letters, and older accounts', async () => {
     const original = fixture();
     original.participants[0].passwordHash = 'stored-hash';

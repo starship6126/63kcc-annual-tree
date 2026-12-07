@@ -1,23 +1,19 @@
-import { get, put, BlobPreconditionFailedError, BlobServiceRateLimited } from '@vercel/blob';
+import { put, BlobPreconditionFailedError, BlobServiceRateLimited } from '@vercel/blob';
 import { createClient } from '@libsql/client';
 import { ensureTreeSlots, initialState, type State } from './domain';
+import { EVENT_BLOB_PATH, readStoredEventBlob } from './event-blob';
 import { EventVersionConflict, tursoAdapter, tursoConfig } from './turso-store';
 // The SDK otherwise retries ambiguous network writes before our CAS loop sees
 // their outcome. Only this layer may retry a definitively rejected operation.
 process.env.VERCEL_BLOB_RETRIES = '0';
-const PATH = 'event/kcc-63-state.json';
 export interface Snapshot { state: State; etag: string | null }
 export interface Adapter { read(): Promise<Snapshot>; write(state: State, etag: string | null): Promise<void> }
 export const blobAdapter: Adapter = {
   async read() {
-    // Compressed responses can carry a weak ETag, which Blob rejects for CAS writes.
-    const result = await get(PATH, { access: 'private', useCache: false, headers: { 'Accept-Encoding': 'identity' } });
-    if (!result) return { state: initialState(), etag: null };
-    if (result.statusCode !== 200) throw new Error('Unexpected blob response');
-    return { state: JSON.parse(await new Response(result.stream).text()) as State, etag: result.blob.etag };
+    return await readStoredEventBlob() ?? { state: initialState(), etag: null };
   },
   async write(state, etag) {
-    await put(PATH, JSON.stringify(state), { access: 'private', addRandomSuffix: false, contentType: 'application/json',
+    await put(EVENT_BLOB_PATH, JSON.stringify(state), { access: 'private', addRandomSuffix: false, contentType: 'application/json',
       cacheControlMaxAge: 60, ...(etag ? { allowOverwrite: true, ifMatch: etag } : { allowOverwrite: false }) });
   },
 };
@@ -25,8 +21,12 @@ let database: Adapter | undefined;
 function eventStore(): Adapter {
   if (database) return database;
   const config = tursoConfig(process.env);
-  if (!config) return blobAdapter;
-  database = tursoAdapter(createClient(config), () => blobAdapter.read());
+  const legacy = process.env.NODE_ENV === 'production' ? undefined : blobAdapter;
+  if (!config) {
+    if (legacy) return legacy;
+    throw new Error('Production requires a Turso database');
+  }
+  database = tursoAdapter(createClient(config), legacy?.read);
   return database;
 }
 export function conflict(error: unknown): boolean {

@@ -274,6 +274,16 @@ describe('storage compare-and-swap acceptance', () => {
 });
 
 describe('manual retention and provider adapter', () => {
+  it('never opens the archived Blob in production when the SQL settings are missing', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    for (const key of ['TURSO_DATABASE_URL', 'TURSO_DATABASE_AUTH_TOKEN', 'TURSO_AUTH_TOKEN', 'KCC_EVENT_STORAGE']) vi.stubEnv(key, undefined);
+    try {
+      mocked.get.mockClear();
+      await expect(readState()).rejects.toThrow('Production requires a Turso database');
+      expect(mocked.get).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('disables SDK retries and does not reapply an ambiguously committed provider write', async () => {
     const failure = new Error('response lost after commit');
     let providerCommits = 0;

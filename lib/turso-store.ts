@@ -49,7 +49,7 @@ export async function initializeEventDatabase(db: Database, state: unknown): Pro
   return result.rowsAffected === 1;
 }
 
-export function tursoAdapter(db: Database, loadLegacy: () => Promise<Snapshot>): Adapter {
+export function tursoAdapter(db: Database, loadLegacy?: () => Promise<Snapshot>): Adapter {
   let cached: Saved | undefined;
   let reading: Promise<Saved> | undefined;
   let retryReadAt = 0;
@@ -78,6 +78,7 @@ export function tursoAdapter(db: Database, loadLegacy: () => Promise<Snapshot>):
         if (!(error instanceof Error && /no such table: (?:main\.)?kcc_event\b/i.test(error.message))) throw error;
       }
       if (!saved) {
+        if (!loadLegacy) throw new Error('Event database requires an operator restore');
         const source = await loadLegacy();
         if (!source.etag) throw new Error('Waiting for the original event snapshot');
         await initializeEventDatabase(db, source.state);

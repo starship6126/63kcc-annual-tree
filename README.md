@@ -53,7 +53,7 @@ npm run dev
 - `SESSION_SECRET`: 32자 이상 난수. 세션 서명과 호환용 이전 코드 자료 보호에 사용하므로 행사 중 유지한다.
 - `ADMIN_KEY`: 운영자 로그인용 난수 키.
 - `CRON_SECRET`: 이전 cleanup 호환 경로의 인증용 키. 예약 Cron은 설정하지 않는다.
-- `BLOB_READ_WRITE_TOKEN`: 연결한 **private** Vercel Blob의 토큰.
+- `BLOB_READ_WRITE_TOKEN`은 이전 **private** Vercel Blob에서 행사 원본을 가져올 때 사용한다. 운영 사이트는 Turso로만 읽고 쓴다.
 - `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`은 행사 전용 Turso DB의 서버 측 연결 정보다. 로컬 개발은 `file:/절대경로/tree.db`로 디스크에 보관할 수 있다.
 - `KCC_EVENT_STORAGE=turso`를 Production에 지정하면 추후 DB 연결 변수가 누락돼도 기존 Blob에 다시 쓰지 않는다.
 
@@ -62,8 +62,8 @@ npm run dev
 ### 무료 DB로 행사 자료 이전
 
 1. Vercel 프로젝트의 **Storage → Create Database → Turso Cloud**에서 팀의 기존 **Starter ($0)** 설치를 선택한다. 행사 전용 DB 하나를 만들고 이 프로젝트의 **Production**에만 연결한다. 해당 설치의 무료 한도는 팀 합산 월 읽기 5억 행, 쓰기 1천만 행, 저장 공간 5GB다. 실제 잔여량은 Turso의 Usage에서 확인한다.
-2. 기존 버전에 쓰는 요청이 있다면 잠시 중단하고 진행 중인 쓰기가 끝난 뒤 전환한다. 전체 백업 JSON이 있다면 서버 자격 증명을 설정한 개인 터미널에서 `npm run db:restore -- /보호된/경로/행사-원본.json`으로 먼저 복원할 수 있다. 이미 자료가 있는 DB에 복원을 다시 실행하면 중단한다.
-3. Production에 `KCC_EVENT_STORAGE=turso`를 설정하고 재배포한다. 새 DB가 비어 있으면 원래의 private Blob이 정상 응답할 때 기존 행사 전체를 한 번 복사한다. 원본이 정지 중이거나 누락되면 사이트는 503을 반환하고 복구를 기다린다. 원본과 DB가 모두 준비되면 `/api/event`, `/api/tree`의 200 응답과 운영자 화면의 기존 참가자·편지 수를 확인한다.
+2. 기존 저장소에 쓰는 요청을 중단하고 진행 중인 쓰기가 끝난 뒤, 운영 자격 증명이 설정된 환경에서 `npm run db:restore -- --from-blob`을 한 번 실행한다. 이 명령은 비어 있는 DB에 원본을 가져오고 다시 읽어 회원·편지·설정을 포함한 전체 기록을 대조한다. 기존 DB와 원본의 내용이 다르면 현재 DB를 보존하고 중단한다. 전체 백업 JSON으로 복원할 때는 `npm run db:restore -- /보호된/경로/행사-원본.json`을 사용한다.
+3. Production에 `KCC_EVENT_STORAGE=turso`를 설정하고 재배포한다. `/api/event`, `/api/tree`의 200 응답과 기존 참가자·편지 수를 확인한다. 운영 요청은 준비된 Turso DB만 사용한다. 이후 DB가 누락되면 503을 반환해 운영자가 최신 자료로 복원할 수 있게 한다.
 
 ## 디자인과 배포
 
