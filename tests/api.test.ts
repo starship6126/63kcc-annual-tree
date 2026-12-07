@@ -261,7 +261,10 @@ describe('write endpoints and safe errors', () => {
   });
 
   it('responds to unknown routes without exposing runtime details', async () => {
+    const storage = await import('../lib/store');
+    vi.mocked(storage.readState).mockClear();
     expect((await request('missing')).res.status).toBe(404);
     expect((await request('missing', { method: 'POST' })).res.status).toBe(404);
+    expect(storage.readState).not.toHaveBeenCalled();
   });
 });

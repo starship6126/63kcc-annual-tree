@@ -8,9 +8,11 @@
     "start": "next start --hostname 0.0.0.0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage",
-    "qr:generate": "node scripts/generate-join-qr.mjs"
+    "qr:generate": "node scripts/generate-join-qr.mjs",
+    "db:restore": "node scripts/restore-event.mjs"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "@vercel/blob": "latest",
     "lucide-react": "latest",
     "next": "16.4.6",

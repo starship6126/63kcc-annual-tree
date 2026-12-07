@@ -75,7 +75,9 @@ describe('public CDN projection cannot change personal authority', () => {
   });
   it('keeps worst automatic 50-person inbox/private 3.5h reads below 8,000 with one shared cache region', () => {
     const duration = 3.5 * 60 * 60 * 1000, calls = (period: number) => 1 + Math.floor(duration / period);
-    const total = 50 * (calls(POLL_INTERVALS.personal) + calls(POLL_INTERVALS.letters)) + calls(POLL_INTERVALS.publicTree) + calls(POLL_INTERVALS.personal) + calls(POLL_INTERVALS.stageLetters) + 2 * calls(POLL_INTERVALS.admin);
+    const total = 50 * (calls(POLL_INTERVALS.personal) + calls(POLL_INTERVALS.letters)) + calls(POLL_INTERVALS.stageTree) + calls(POLL_INTERVALS.personal) + calls(POLL_INTERVALS.stageLetters) + 2 * calls(POLL_INTERVALS.admin);
     expect(total).toBe(7457); expect(total).toBeLessThan(8000);
+    // Include every phone's public requests even if all CDN lookups miss.
+    expect(total + 50 * calls(POLL_INTERVALS.publicTree)).toBe(18007);
   });
 });

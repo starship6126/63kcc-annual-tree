@@ -150,7 +150,7 @@ export default function StagePage() {
   useEffect(() => {
     void load();
     const timer = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, POLL_INTERVALS.personal);
-    const publicTimer = setInterval(() => { if (document.visibilityState === 'visible') void load(true); }, POLL_INTERVALS.publicTree);
+    const publicTimer = setInterval(() => { if (document.visibilityState === 'visible') void load(true); }, POLL_INTERVALS.stageTree);
     const refresh = () => { void load(); };
     window.addEventListener('focus', refresh);
     return () => { clearInterval(timer); clearInterval(publicTimer); window.removeEventListener('focus', refresh); };

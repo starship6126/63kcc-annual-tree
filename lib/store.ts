@@ -1,5 +1,7 @@
 import { get, put, BlobPreconditionFailedError, BlobServiceRateLimited } from '@vercel/blob';
+import { createClient } from '@libsql/client';
 import { ensureTreeSlots, initialState, type State } from './domain';
+import { EventVersionConflict, tursoAdapter, tursoConfig } from './turso-store';
 // The SDK otherwise retries ambiguous network writes before our CAS loop sees
 // their outcome. Only this layer may retry a definitively rejected operation.
 process.env.VERCEL_BLOB_RETRIES = '0';
@@ -19,8 +21,16 @@ export const blobAdapter: Adapter = {
       cacheControlMaxAge: 60, ...(etag ? { allowOverwrite: true, ifMatch: etag } : { allowOverwrite: false }) });
   },
 };
+let database: Adapter | undefined;
+function eventStore(): Adapter {
+  if (database) return database;
+  const config = tursoConfig(process.env);
+  if (!config) return blobAdapter;
+  database = tursoAdapter(createClient(config), () => blobAdapter.read());
+  return database;
+}
 export function conflict(error: unknown): boolean {
-  return error instanceof BlobPreconditionFailedError || (error instanceof Error && /already exists|precondition/i.test(error.message));
+  return error instanceof EventVersionConflict || error instanceof BlobPreconditionFailedError || (error instanceof Error && /already exists|precondition/i.test(error.message));
 }
 const COLLECT_MS = 20;
 const MAX_BATCH_SIZE = 64;
@@ -97,7 +107,7 @@ async function drain(adapter: Adapter, queue: Queue) {
 }
 
 /** Callbacks must be synchronous and side-effect free: CAS conflicts re-run them. */
-export function transact<T>(fn: (state: State) => T, adapter: Adapter = blobAdapter, _now = Date.now()): Promise<T> {
+export function transact<T>(fn: (state: State) => T, adapter: Adapter = eventStore(), _now = Date.now()): Promise<T> {
   let queue = queues.get(adapter);
   if (!queue) { queue = { pending: [], running: false }; queues.set(adapter, queue); }
   const current = queue;
@@ -108,7 +118,7 @@ export function transact<T>(fn: (state: State) => T, adapter: Adapter = blobAdap
   } else schedule(adapter, current);
   return promise;
 }
-export async function readState(adapter: Adapter = blobAdapter, _now = Date.now()): Promise<State> {
+export async function readState(adapter: Adapter = eventStore(), _now = Date.now()): Promise<State> {
   const { state } = await adapter.read();
   return state;
 }

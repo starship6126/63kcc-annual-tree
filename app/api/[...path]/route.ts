@@ -13,6 +13,7 @@ export const maxDuration = 60;
 const MEMBER_COOKIE = 'kcc_member';
 const ADMIN_COOKIE = 'kcc_admin';
 const PRIVATE_ADMIN_COOKIE = 'kcc_private_admin';
+const readRoutes = new Set(['tree', 'event', 'admin', 'admin/participants/export.csv', 'admin/private/letters', 'people', 'letters']);
 type Context = { params: Promise<{ path: string[] }> };
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store, max-age=0', 'Vary': 'Cookie' } });
@@ -91,6 +92,8 @@ async function handleGet(req: NextRequest, path: string[]) {
   if (path[0] === 'admin') admin(req);
   if (path[0] === 'admin' && path[1] === 'codes') removedCodeAdmission();
   if (joined === 'admin/private/letters') privateAdmin(req);
+  const isLetter = path[0] === 'letters' && path.length === 2;
+  if (!readRoutes.has(joined) && !isLetter && !isAdminPreview) throw new AppError(404, '페이지를 찾을 수 없어요.');
   let state = await readState();
   if ((joined === 'tree' || joined === 'event' || joined === 'admin') && isDrawDue(state)) {
     state = await transact(latest => {
@@ -148,7 +151,7 @@ async function handleGet(req: NextRequest, path: string[]) {
     if (identity.isAdmin && mode === 'public') return json({ letters: isReadingOpen(state) ? state.letters.filter(l => !l.hidden && l.recipientId === null).map(l => safeLetter(l, state, false)).reverse() : [] });
     return json({ letters: listLetters(state, member(req, state).id, mode) });
   }
-  if (path[0] === 'letters' && path.length === 2) return json({ letter: getLetter(state, member(req, state).id, path[1]) });
+  if (isLetter) return json({ letter: getLetter(state, member(req, state).id, path[1]) });
   throw new AppError(404, '페이지를 찾을 수 없어요.');
 }
 async function handleWrite(req: NextRequest, path: string[]) {

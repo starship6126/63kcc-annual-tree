@@ -1,7 +1,7 @@
 import type { EventView } from '../lib/types';
 import { ApiError } from './api';
 
-export const POLL_INTERVALS = { publicTree: 10_000, personal: 240_000, letters: 240_000, stageLetters: 30_000, admin: 60_000 } as const;
+export const POLL_INTERVALS = { publicTree: 60_000, stageTree: 10_000, personal: 240_000, letters: 240_000, stageLetters: 30_000, admin: 60_000 } as const;
 export const PUBLIC_TREE_HOLD_MS = 10_000;
 export function publicPollAllowed(now: number, holdUntil: number, personalPending = 0): boolean { return personalPending === 0 && now >= holdUntil; }
 
