@@ -5,10 +5,10 @@
   position: fixed;
   z-index: 30;
   bottom: var(--music-bottom);
-  right: var(--music-safe-right);
+  right: calc(var(--tree-scene-gutter, 0px) + var(--music-safe-right));
   left: auto;
   width: max-content;
-  max-width: calc(100vw - var(--music-safe-left) - var(--music-safe-right));
+  max-width: calc(var(--tree-scene-width, 100vw) - var(--music-safe-left) - var(--music-safe-right));
   color: var(--text);
   font-family: inherit;
   font-size: 14px;
@@ -43,7 +43,7 @@
   bottom: calc(100% + 8px);
   right: 0;
   left: auto;
-  width: min(304px, calc(100vw - var(--music-safe-left) - var(--music-safe-right)));
+  width: min(304px, calc(var(--tree-scene-width, 100vw) - var(--music-safe-left) - var(--music-safe-right)));
   max-height: max(0px, calc(100vh - var(--music-bottom) - 100% - 16px));
   max-height: max(0px, calc(100dvh - var(--music-bottom) - 100% - 16px));
   overflow: auto;

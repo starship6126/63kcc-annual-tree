@@ -65,6 +65,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .skip-link:focus { top: 12px; }
 
 /* Main scene and the quiet frame around the tree. */
+.tree-viewport {
+  --tree-scene-height: max(var(--tree-min-height, 0px), 100vh);
+  /* Both weather photographs and the sky mask are 1672 by 941. */
+  --tree-scene-width: min(100vw, calc(var(--tree-scene-height) * 1672 / 941));
+  --tree-scene-gutter: calc((100vw - var(--tree-scene-width)) / 2);
+  max-width: var(--tree-scene-width);
+  margin-inline: auto;
+}
+@supports (height: 100dvh) {
+  .tree-viewport { --tree-scene-height: max(var(--tree-min-height, 0px), 100dvh); }
+}
 .site-header {
   position: relative;
   z-index: 3;

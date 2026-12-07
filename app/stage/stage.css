@@ -1,15 +1,10 @@
-/* The weather photographs and their ornament frame share one centered cover scale. */
+/* The weather photographs and their ornament frame share the scene height. */
 .stage-page.stage-tv {
   --stage-safe: clamp(8px, 3vmin, 72px);
-  --stage-art-height: max(100vh, 56.25vw);
-  --stage-art-height: max(100svh, 56.25vw);
-  --stage-art-height: max(100dvh, 56.25vw);
   position: relative;
   display: block;
   isolation: isolate;
-  height: 100vh;
-  height: 100svh;
-  height: 100dvh;
+  height: var(--tree-scene-height);
   min-height: 0;
   padding: var(--stage-safe);
   overflow: hidden;
@@ -49,8 +44,8 @@
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: calc(var(--stage-art-height) * 2 / 3);
-  height: var(--stage-art-height);
+  width: calc(var(--tree-scene-height) * 2 / 3);
+  height: var(--tree-scene-height);
   aspect-ratio: 2 / 3;
   isolation: isolate;
 }

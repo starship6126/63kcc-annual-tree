@@ -1,6 +1,7 @@
 .menu {
+  --menu-right: calc(var(--tree-scene-gutter) + max(16px, env(safe-area-inset-right)));
   position: fixed;
-  right: max(16px, env(safe-area-inset-right));
+  right: var(--menu-right);
   bottom: max(16px, env(safe-area-inset-bottom));
   z-index: 7;
 }
@@ -25,11 +26,11 @@
 }
 .panel {
   position: fixed;
-  right: max(16px, env(safe-area-inset-right));
+  right: var(--menu-right);
   display: flex;
   flex-direction: column;
   gap: 4px;
-  width: min(220px, calc(100vw - 32px));
+  width: min(220px, calc(var(--tree-scene-width) - 32px));
   padding: 8px;
   overflow-y: auto;
   border: 1px solid var(--line-strong);

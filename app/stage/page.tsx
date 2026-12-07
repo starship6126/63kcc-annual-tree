@@ -33,7 +33,7 @@ function stageOrnamentPosition(index: number, total: number, id: string): StageO
   const neighbor = occupied > 1 ? ornamentPosition(index === first ? index + 1 : index - 1, total) : null;
   // Reserve both neighbors' possible horizontal jitter, plus a six-pixel text gap.
   const safeGap = neighbor ? Math.max(0, Math.abs(parseFloat(base.left) - parseFloat(neighbor.left)) - 1.4) : null;
-  const labelSpace = safeGap === null ? '102px' : `calc(var(--stage-art-height) * ${safeGap / 150})`;
+  const labelSpace = safeGap === null ? '102px' : `calc(var(--tree-scene-height) * ${safeGap / 150})`;
   // Small stable offsets loosen the rows without moving ornaments beyond the branches.
   return { ...base, left: `${parseFloat(base.left) + horizontal * 1.4}%`, top: `${parseFloat(base.top) + vertical}%`, '--stage-ornament-scale': .85 + variation * .15, '--stage-label-space': labelSpace };
 }
@@ -54,8 +54,6 @@ export default function StagePage() {
   const [adminLoginError, setAdminLoginError] = useState('');
   const [lettersError, setLettersError] = useState('');
   const [presentationLimits, setPresentationLimits] = useState({ maxCharacters: 140, maxNewlines: 3 });
-  const [treeFrameSize, setTreeFrameSize] = useState<{ width: number; height: number } | null>(null);
-  const sceneRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLParagraphElement>(null);
   const expiryRef = useRef<string | null>(null);
   const expiredRef = useRef(false);
@@ -289,21 +287,6 @@ export default function StagePage() {
   const pageIndex = Math.max(0, Math.min(letterPage, pages.length - 1));
   useEffect(() => { setLetterPage(page => Math.max(0, Math.min(page, pages.length - 1))); }, [pages.length]);
   useEffect(() => {
-    const scene = sceneRef.current;
-    if (!scene) return;
-    const measure = () => {
-      const height = Math.max(1, scene.clientHeight, scene.clientWidth * 9 / 16);
-      const width = height * 2 / 3;
-      setTreeFrameSize(previous => previous && Math.abs(previous.width - width) < .5 && Math.abs(previous.height - height) < .5 ? previous : { width, height });
-    };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(scene);
-    window.addEventListener('resize', measure);
-    window.visualViewport?.addEventListener('resize', measure);
-    return () => { observer?.disconnect(); window.removeEventListener('resize', measure); window.visualViewport?.removeEventListener('resize', measure); };
-  }, [Boolean(drawView)]);
-  useEffect(() => {
     const body = bodyRef.current;
     if (!activeLetter || drawView || !body) return;
     let active = true;
@@ -355,7 +338,7 @@ export default function StagePage() {
 
   const expired = event?.phase === 'expired';
   const changeTree = (index: number) => { setSelectedLetterId(null); setLetterPage(0); setTreePageIndex(index); };
-  return <><StageMusic>{!drawView ? <>
+  return <div className={drawView ? undefined : 'tree-viewport'}><StageMusic>{!drawView ? <>
       {tree.totalPages > 1 ? <div className="stage-tree-pager" role="group" aria-label="트리 넘기기"><button type="button" disabled={tree.index === 0} onClick={() => changeTree(tree.index - 1)} aria-label="이전 트리"><ArrowLeft /></button><span aria-live="polite">{tree.index + 1} / {tree.totalPages}</span><button type="button" disabled={tree.index === tree.totalPages - 1} onClick={() => changeTree(tree.index + 1)} aria-label="다음 트리"><ArrowRight /></button></div> : null}
       <button type="button" aria-pressed={snow} onClick={() => setSnow(value => !value)}><Snowflake /><span>{snow ? '눈 끄기' : '눈 켜기'}</span></button>
       <button data-draw-trigger className="stage-plain-button" aria-busy={busy} disabled={busy || expired || !event} title={!event ? '참여자 정보를 불러오고 있어요.' : undefined} onClick={() => void startDraw()}>{busy ? '추첨 준비 중…' : !event ? '추첨 정보 불러오는 중…' : '럭키드로우'}</button>
@@ -363,8 +346,8 @@ export default function StagePage() {
     </> : null}</StageMusic>{drawView ? <DrawScreen draw={drawView} onBack={() => setDrawView(null)} /> : <main className="stage-page stage-tv">
     <StageAtmosphere />
     <SceneSnow enabled={snow} />
-      <section ref={sceneRef} className="stage-scene" aria-label="함께 채워가는 편지 트리">
-        <div className="stage-tree-frame" style={treeFrameSize ?? undefined}>
+      <section className="stage-scene" aria-label="함께 채워가는 편지 트리">
+        <div className="stage-tree-frame">
           <div className="stage-ornaments" aria-label="트리에 걸린 편지 장식">
             {tree.items.map(({ ornament: letter, branch }) => {
               const author = ornamentAuthorText(letter);
@@ -410,5 +393,5 @@ export default function StagePage() {
         <div className="stage-document-navigation" aria-label="다른 편지 선택"><button className="btn btn-subtle" disabled={letterIndex <= 0} onClick={() => selectLetter(letters[letterIndex - 1]?.id ?? null)}><ArrowLeft />이전 편지</button><span>{letterIndex + 1} / {letters.length}장</span><button className="btn btn-subtle" disabled={letterIndex >= letters.length - 1} onClick={() => selectLetter(letters[letterIndex + 1]?.id ?? null)}>다음 편지<ArrowRight /></button></div>
       </div>
     </Modal> : null}
-  </main>}</>;
+  </main>}</div>;
 }

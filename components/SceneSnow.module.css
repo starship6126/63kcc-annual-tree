@@ -7,11 +7,13 @@
 
 .backdrop img {
   position: absolute;
-  inset: 0;
-  width: 100%;
+  top: 0;
+  left: 50%;
+  width: auto;
   height: 100%;
-  object-fit: cover;
-  object-position: center;
+  max-width: none;
+  object-fit: contain;
+  transform: translateX(-50%);
 }
 
 .fade {

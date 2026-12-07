@@ -257,7 +257,7 @@ export default function Home() {
   }
   const brand = <img className="home-kcc-logo" src="/kcc-mark-transparent.png" alt="KCC 본부 로고" width="404" height="440" />;
   if (isParticipant && !passwordSetupRequired && localDemo) return <DrawScreen draw={localDemo} demo backLabel="가상 체험을 마치고 트리로 돌아가기" onBack={() => setLocalDemo(null)} />;
-  return <main className={`home-page photo-home ${isParticipant ? 'home-participant' : 'home-entry'}`}>
+  return <main className={`home-page photo-home tree-viewport ${isParticipant ? 'home-participant' : 'home-entry'}`}>
     {isParticipant ? <a href="#main-content" className="skip-link">본문으로 건너뛰기</a> : null}
     <header className="site-header">
       {isParticipant ? <Link href="/" className="brand" aria-label="KCC 편지 트리 홈">{brand}</Link> : <div className="brand entry-brand">{brand}</div>}

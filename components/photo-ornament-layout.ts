@@ -21,6 +21,6 @@ export function photoOrnamentPosition(index: number, total: number, id: string):
     left: `${parseFloat(base.left) + horizontal * 1.4}%`,
     top: `${parseFloat(base.top) + vertical}%`,
     '--stage-ornament-scale': .85 + variation * .15,
-    '--photo-label-space': safeGap === null ? '102px' : `calc(var(--home-art-height) * ${safeGap / 150})`,
+    '--photo-label-space': safeGap === null ? '102px' : `calc(var(--tree-scene-height) * ${safeGap / 150})`,
   };
 }
