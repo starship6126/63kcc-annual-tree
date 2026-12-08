@@ -412,6 +412,7 @@ function PasswordSetupModal({ onSuccess, onLogout }: { onSuccess: () => void | P
 }
 
 function ComposeModal({ me, editing, canWrite, onClose, onSuccess }: { me: Participant; editing: Letter | null; canWrite: boolean; onClose: () => void; onSuccess: (secret: boolean) => void | Promise<void> }) {
+  const submissionId = useRef<string | null>(null);
   const [body, setBody] = useState(editing?.body || '');
   const [ornament, setOrnament] = useState<Ornament>(editing?.ornament || 'bauble');
   const [secret, setSecret] = useState(Boolean(editing?.recipientId));
@@ -431,14 +432,15 @@ function ComposeModal({ me, editing, canWrite, onClose, onSuccess }: { me: Parti
     return () => { ignore = true; clearTimeout(timer); };
   }, [query, secret, recipient]);
   async function submit(event: FormEvent) {
-    event.preventDefault(); if (!canWrite) return;
+    event.preventDefault(); if (!canWrite || busy) return;
     if (secret && !recipient) { setError('편지를 받을 사람을 선택해주세요.'); return; }
     setBusy(true); setError('');
     try {
       const audience = secret ? { recipientId: recipient!.id, senderVisibility } : {
         recipientId: null, showRealNameOnTree: showRealNameOnTree !== initiallyShowsRealName ? showRealNameOnTree : undefined,
       };
-      await api(editing ? `/api/letters/${editing.id}` : '/api/letters', { method: editing ? 'PATCH' : 'POST', body: JSON.stringify({ body: body.trim(), ornament, ...audience }) });
+      const requestId = editing ? undefined : (submissionId.current ??= crypto.randomUUID());
+      await api(editing ? `/api/letters/${editing.id}` : '/api/letters', { method: editing ? 'PATCH' : 'POST', body: JSON.stringify({ requestId, body: body.trim(), ornament, ...audience }) });
       await onSuccess(secret);
     } catch (err) { setError(err instanceof Error ? err.message : '편지를 저장하지 못했어요. 다시 시도해주세요.'); }
     finally { setBusy(false); }

@@ -26,7 +26,10 @@ function eventStore(): Adapter {
     if (legacy) return legacy;
     throw new Error('Production requires a Turso database');
   }
-  database = tursoAdapter(createClient(config), legacy?.read);
+  const client = createClient(config);
+  database = process.env.VERCEL_ENV === 'preview'
+    ? tursoAdapter(client, async () => ({ state: initialState(), etag: 'empty-preview' }), 'preview')
+    : tursoAdapter(client, legacy?.read);
   return database;
 }
 export function conflict(error: unknown): boolean {
