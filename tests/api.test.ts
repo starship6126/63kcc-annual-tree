@@ -111,6 +111,27 @@ describe('route-level disclosure and authorization', () => {
 });
 
 describe('write endpoints and safe errors', () => {
+  it.each(['public', 'private'])('stores a retried %s submission once and scopes the receipt to its author', async mode => {
+    const state = memory.state!;
+    const token = '9f597f84-92bc-4319-8416-eaba14215b1d';
+    const input = { requestId: token, body: '한 번만 전해요', ornament: 'star', recipientId: mode === 'private' ? state.participants[2].id : null };
+    const post = (payload: unknown, author = 0) => request('letters', { method: 'POST', cookie: cookie('member', state.participants[author].id), input: payload });
+    const first = await post(input);
+    const replay = await post(input);
+    expect(first.res.status).toBe(201);
+    expect(replay.data).toEqual(first.data);
+    expect(state.letters).toHaveLength(1);
+    expect((await post({ ...input, body: '다른 내용' })).res.status).toBe(409);
+    expect((await post({ ...input, requestId: '잘못된 번호' })).res.status).toBe(400);
+    expect((await post(input, 1)).data.letter.id).not.toBe(first.data.letter.id);
+    expect((await post({ ...input, requestId: '0f595f84-92bc-4319-8416-eaba14215b1d' })).data.letter.id).not.toBe(first.data.letter.id);
+    expect(state.letters).toHaveLength(3);
+    expect(JSON.stringify((await request('tree')).data)).not.toContain(token);
+    await request('letters/' + first.data.letter.id, { method: 'DELETE', cookie: cookie('member') });
+    await post(input);
+    expect(state.letters).toHaveLength(2);
+  });
+
   it('rejects missing or cross-site origins before making any mutation', async () => {
     for (const origin of [null, 'https://attacker.example']) {
       const result = await request('letters', { method: 'POST', cookie: cookie('member'), input: { body: '시도', ornament: 'star' }, origin });

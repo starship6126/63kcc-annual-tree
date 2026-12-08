@@ -1,4 +1,5 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { isLetterRequestId, type LetterReceipts } from './letter-receipts';
 import type { Draw, EventView, Letter, Ornament, Participant, Phase, SenderVisibility, Ticket } from './types';
 import { RACE_DURATION_MS, simulateDrawRace } from './draw-race';
 
@@ -10,6 +11,7 @@ export interface Member extends Omit<Participant, 'attendsParty'> {
   attendsParty?: boolean; // Absent on accounts created before attendance was collected.
   codeHash?: string; nicknameKey: string; ticketId: string;
   passwordHash?: string; sessionToken?: string;
+  letterReceipts?: LetterReceipts;
 }
 export interface StoredLetter extends Letter {
   authorId: string;
@@ -156,11 +158,12 @@ export function removeParticipant(state: State, ticketId: string) {
 export function safeMember(member: Member | undefined | null): Participant | null {
   return member ? { id: member.id, realName: member.realName, nickname: member.nickname, attendsParty: member.attendsParty === true } : null;
 }
-export function letterInput(state: State, input: Record<string, unknown>) {
+export function letterInput(state: State, input: Record<string, unknown>, requireCurrentRecipient = true) {
   const body = normalText(input.body, '편지', 1, 500);
   if (!ORNAMENTS.includes(input.ornament as Ornament)) throw new AppError(400, '트리 장식을 선택해주세요.');
   const recipientId = input.recipientId === null || input.recipientId === undefined ? null : input.recipientId;
-  if (recipientId !== null && (typeof recipientId !== 'string' || !state.participants.some(p => p.id === recipientId))) throw new AppError(400, '받는 사람을 다시 선택해주세요.');
+  if (recipientId !== null && (typeof recipientId !== 'string' || (requireCurrentRecipient && !state.participants.some(p => p.id === recipientId))))
+    throw new AppError(400, '받는 사람을 다시 선택해주세요.');
   if (input.senderVisibility !== undefined && input.senderVisibility !== 'anonymous' && input.senderVisibility !== 'named')
     throw new AppError(400, '보내는 이름의 공개 여부를 선택해주세요.');
   if (input.showRealNameOnTree !== undefined && typeof input.showRealNameOnTree !== 'boolean')
@@ -169,6 +172,40 @@ export function letterInput(state: State, input: Record<string, unknown>) {
   const showRealNameOnTree = recipientId === null ? input.showRealNameOnTree : undefined;
   return { body, ornament: input.ornament as Ornament, recipientId: recipientId as string | null, senderVisibility, showRealNameOnTree };
 }
+
+// A replay exits the transaction without advancing the revision or writing another snapshot.
+export class LetterAlreadySubmitted extends Error {
+  constructor(readonly letterId: string) { super('Letter already submitted'); }
+}
+
+function appendLetter(state: State, memberId: string, fields: ReturnType<typeof letterInput>, now: number): StoredLetter {
+  ensureTreeSlots(state);
+  const letter: StoredLetter = { id: randomUUID(), authorId: memberId, ...fields, createdAt: new Date(now).toISOString(), hidden: false };
+  state.letters.push(letter);
+  if (letter.recipientId === null) ensureTreeSlots(state);
+  return letter;
+}
+
+export function submitLetter(state: State, member: Member, input: Record<string, unknown>, now = Date.now()): string {
+  // Older open clients can finish a submission without a request ID.
+  if (input.requestId === undefined) return saveLetter(state, member.id, input, undefined, now).id;
+  if (!isLetterRequestId(input.requestId))
+    throw new AppError(400, '편지 전송 번호를 확인해주세요.');
+  const key = input.requestId.toLowerCase();
+  const receipt = member.letterReceipts?.[key];
+  if (!receipt) assertWriting(state, now);
+  const fields = letterInput(state, input, !receipt);
+  const digest = createHash('sha256').update(JSON.stringify([fields.body, fields.ornament, fields.recipientId,
+    fields.senderVisibility, fields.showRealNameOnTree === true])).digest('hex');
+  if (receipt) {
+    if (receipt.digest !== digest) throw new AppError(409, '앞서 보낸 편지가 이미 저장됐어요. 내 편지에서 확인하고 수정해주세요.');
+    throw new LetterAlreadySubmitted(receipt.letterId);
+  }
+  const letter = appendLetter(state, member.id, fields, now);
+  (member.letterReceipts ??= {})[key] = { letterId: letter.id, digest };
+  return letter.id;
+}
+
 export function saveLetter(state: State, memberId: string, input: Record<string, unknown>, id?: string, now = Date.now()): StoredLetter {
   assertWriting(state, now); memberFor(state, memberId);
   const fields = letterInput(state, input);
@@ -190,11 +227,7 @@ export function saveLetter(state: State, memberId: string, input: Record<string,
     delete old.operatorReadable; delete old.senderName;
     return old;
   }
-  ensureTreeSlots(state);
-  const letter: StoredLetter = { id: randomUUID(), authorId: memberId, ...fields, createdAt: new Date(now).toISOString(), hidden: false };
-  state.letters.push(letter);
-  if (letter.recipientId === null) ensureTreeSlots(state);
-  return letter;
+  return appendLetter(state, memberId, fields, now);
 }
 export function removeLetter(state: State, memberId: string, id: string, now = Date.now()) {
   assertWriting(state, now); memberFor(state, memberId);

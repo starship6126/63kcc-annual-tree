@@ -4,7 +4,7 @@ import { isLoginBlocked, recordLoginFailure, takeAccountAuthBurst } from '@/lib/
 import { completeLogin, deleteOwnAccount, normalizeLoginNickname, passwordInput, passwordSnapshot, setAccountPassword, signupAccount, updateAccountName } from '@/lib/account-auth';
 import { hashPassword, verifyPassword } from '@/lib/passwords';
 import { participantCsv } from '@/lib/participant-csv';
-import { AppError, assertAlive, deleteManagedLetter, drawWinners, eraseEvent, eventView, finishDraw, getLetter, isDrawDue, isReadingOpen, listLetters, memberForSession, memberSessionSubject, resolveMemberSession, removeLetter, removeParticipant, reveal, safeDraw, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, throttle, type Member, type State } from '@/lib/domain';
+import { AppError, LetterAlreadySubmitted, assertAlive, deleteManagedLetter, drawWinners, eraseEvent, eventView, finishDraw, getLetter, isDrawDue, isReadingOpen, listLetters, memberForSession, memberSessionSubject, resolveMemberSession, removeLetter, removeParticipant, reveal, safeDraw, safeLetter, safeMember, saveLetter, setReadingOpen, setWritingOpen, submitLetter, throttle, type Member, type State } from '@/lib/domain';
 import { digest, equal, PRIVATE_ADMIN_SESSION_MS, readSession, signSession } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
@@ -325,8 +325,11 @@ async function handleWrite(req: NextRequest, path: string[]) {
     const { memberSubject } = identities(req);
     if (!memberSubject) throw new AppError(401, '로그인 후 이용해주세요.');
     if (req.method === 'POST' && path.length === 1) {
-      const letter = await transact(state => { const p = member(req, state); return saveLetter(state, p.id, input); });
-      return json({ letter: { id: letter.id } }, 201);
+      const id = await transact(state => submitLetter(state, member(req, state), input)).catch(error => {
+        if (error instanceof LetterAlreadySubmitted) return error.letterId;
+        throw error;
+      });
+      return json({ letter: { id } }, 201);
     }
     if (req.method === 'PATCH' && path.length === 2) {
       await transact(state => saveLetter(state, member(req, state).id, input, path[1])); return json({ ok: true });

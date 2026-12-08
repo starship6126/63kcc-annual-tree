@@ -55,6 +55,7 @@ npm run dev
 - `CRON_SECRET`: 이전 cleanup 호환 경로의 인증용 키. 예약 Cron은 설정하지 않는다.
 - `BLOB_READ_WRITE_TOKEN`은 이전 **private** Vercel Blob에서 행사 원본을 가져올 때 사용한다. 운영 사이트는 Turso로만 읽고 쓴다.
 - `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`은 행사 전용 Turso DB의 서버 측 연결 정보다. 로컬 개발은 `file:/절대경로/tree.db`로 디스크에 보관할 수 있다.
+- Vercel에서는 운영 DB 주소와 토큰을 Production에만 지정한다. Preview에는 별도의 빈 Turso DB를 만들어 `TURSO_PREVIEW_DATABASE_URL`, `TURSO_PREVIEW_AUTH_TOKEN`을 지정한다. 첫 조회에서 테스트용 행사를 초기화하며 이후 배포에서도 같은 미리보기 자료를 사용한다.
 - `KCC_EVENT_STORAGE=turso`를 Production에 지정하면 추후 DB 연결 변수가 누락돼도 기존 Blob에 다시 쓰지 않는다.
 
 환경 변수를 Vercel 프로젝트의 각 대상 환경에 설정한다. 클라우드 개발 환경에서 HTTP proxy가 필요한 경우에만 `NODE_OPTIONS='--import ./scripts/proxy.mjs'`를 사용한다.

@@ -12,11 +12,13 @@ async function restore() {
   const config = tursoConfig(process.env);
   if (!config) throw new Error('config');
   const fromBlob = process.argv[2] === '--from-blob';
+  const environment = process.env.VERCEL_ENV === 'preview' ? 'preview' : 'production';
+  if (fromBlob && environment === 'preview') throw new Error('preview-blob');
   const snapshot = fromBlob ? (await readStoredEventBlob())?.state : JSON.parse(await readFile(process.argv[2], 'utf8'));
   if (!snapshot) throw new Error('source');
   const db = createClient(config);
   try {
-    const inserted = await initializeEventDatabase(db, snapshot);
+    const inserted = await initializeEventDatabase(db, snapshot, environment);
     if (!fromBlob) {
       if (!inserted) throw new Error('occupied');
       console.log('행사 자료를 복원했습니다.');
@@ -36,6 +38,9 @@ restore().catch(error => {
     source: '행사 원본을 읽을 수 없습니다.',
     occupied: '대상 DB에 이미 행사 자료가 있어 복원을 중단했습니다.',
     different: '원본과 Turso의 기록이 다릅니다. 현재 DB를 보존했습니다. 이전 후에 새 편지나 회원이 추가되었는지 확인해주세요.',
+    'preview-blob': '미리보기에는 테스트용 백업 파일을 사용해주세요.',
+    'Invalid event identifiers': '백업에 비어 있거나 중복된 회원·추첨권·편지·참여코드 식별자가 있어요. 원본을 확인해주세요.',
+    'Missing event participant': '백업의 편지나 참여코드가 회원 목록에 없는 사람을 가리켜요. 원본을 확인해주세요.',
   };
   // Parse and provider errors can contain private input. Never print them.
   console.error(messages[error.message] || '복원 실패. 전체 백업 파일과 DB 연결 설정을 확인해주세요.');

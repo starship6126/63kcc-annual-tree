@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createClient, type Client, type InStatement } from '@libsql/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initialState } from '../lib/domain';
+import { initialState, LetterAlreadySubmitted, removeParticipant, submitLetter } from '../lib/domain';
 import { transact } from '../lib/store';
 import { EventVersionConflict, initializeEventDatabase, tursoAdapter, tursoConfig } from '../lib/turso-store';
 import { fixture, write } from './fixtures';
@@ -66,7 +66,10 @@ describe('event database', () => {
     await vi.advanceTimersByTimeAsync(5000);
     await expect(adapter.read()).rejects.toThrow('original event');
     expect(legacy).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(9_999);
+    await expect(adapter.read()).rejects.toThrow('temporarily unavailable');
+    expect(legacy).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
     expect((await adapter.read()).state.participants).toHaveLength(4);
   });
 
@@ -75,6 +78,97 @@ describe('event database', () => {
     for (const value of [null, [], { revision: 2, ornaments: [] }, { ...fixture(), letters: [null] }, { ...fixture(), attempts: undefined }])
       await expect(initializeEventDatabase(db, value)).rejects.toThrow('complete private event');
     expect((await db.execute("SELECT name FROM sqlite_master WHERE name = 'kcc_event'")).rows).toHaveLength(0);
+  });
+
+  it('refuses broken references and duplicate identifiers before writing, then accepts a valid legacy backup', async () => {
+    const db = connect();
+    const original = fixture();
+    original.participants[1].realName = original.participants[0].realName;
+    delete original.participants[0].attendsParty;
+    write(original, 0, 1);
+    const [first, second] = original.participants;
+    const [letter] = original.letters;
+    const requestId = '4e8263d0-c692-4d09-a6f0-41231fb04c6b';
+    const damaged = [
+      { ...original, participants: [first, first, ...original.participants.slice(1)] },
+      { ...original, participants: [first, { ...second, ticketId: first.ticketId }, ...original.participants.slice(2)] },
+      { ...original, letters: [letter, letter] },
+      { ...original, letters: [{ ...letter, authorId: 'missing' }] },
+      { ...original, letters: [{ ...letter, recipientId: 'missing' }] },
+      { ...original, codes: [{ ...original.codes[0], claimedBy: 'missing' }, ...original.codes.slice(1)] },
+      ...[[], null, { [requestId]: { letterId: letter.id, digest: 'broken' } },
+        { [requestId]: { letterId: letter.id, digest: 'a'.repeat(64) } }].map(letterReceipts => ({
+          ...original, participants: [first, { ...second, letterReceipts }, ...original.participants.slice(2)],
+        })),
+    ];
+    for (const snapshot of damaged) {
+      await expect(initializeEventDatabase(db, snapshot)).rejects.toThrow();
+      expect((await db.execute("SELECT name FROM sqlite_master WHERE name = 'kcc_event'")).rows).toHaveLength(0);
+    }
+    expect(await initializeEventDatabase(db, original)).toBe(true);
+    expect((await tursoAdapter(db).read()).state).toEqual(original);
+  });
+
+  it('requires dedicated preview credentials and rejects a shared database host', () => {
+    const production = { TURSO_DATABASE_URL: 'libsql://live.example', TURSO_AUTH_TOKEN: 'live' };
+    const preview = { TURSO_PREVIEW_DATABASE_URL: 'libsql://preview.example', TURSO_PREVIEW_AUTH_TOKEN: 'preview' };
+    expect(() => tursoConfig({ ...production, VERCEL_ENV: 'preview' })).toThrow();
+    expect(() => tursoConfig({ ...production, VERCEL_ENV: 'preview', TURSO_PREVIEW_DATABASE_URL: preview.TURSO_PREVIEW_DATABASE_URL })).toThrow();
+    expect(() => tursoConfig({ ...production, ...preview, VERCEL_ENV: 'preview', TURSO_PREVIEW_DATABASE_URL: 'https://LIVE.example/' })).toThrow();
+    expect(tursoConfig({ ...production, ...preview, VERCEL_ENV: 'preview' })).toEqual({ url: preview.TURSO_PREVIEW_DATABASE_URL, authToken: 'preview' });
+    expect(tursoConfig({ VERCEL_ENV: 'preview', TURSO_PREVIEW_DATABASE_URL: preview.TURSO_PREVIEW_DATABASE_URL,
+      TURSO_PREVIEW_DATABASE_AUTH_TOKEN: 'preview' })).toEqual({ url: preview.TURSO_PREVIEW_DATABASE_URL, authToken: 'preview' });
+    expect(tursoConfig({ ...production, ...preview, VERCEL_ENV: 'production' })).toEqual({ url: production.TURSO_DATABASE_URL, authToken: 'live' });
+  });
+
+  it('seeds preview independently and keeps its writes across instances without changing the live event', async () => {
+    const db = connect(), original = fixture();
+    write(original, 0, 1, '운영 편지');
+    await initializeEventDatabase(db, original);
+    const preview = tursoAdapter(connect(), async () => ({ state: initialState(), etag: 'empty-preview' }), 'preview');
+    expect((await preview.read()).state).toEqual(initialState());
+    await transact(state => { state.writingOpen = false; }, preview);
+    expect((await tursoAdapter(connect(), noLegacy, 'preview').read()).state.writingOpen).toBe(false);
+    expect((await tursoAdapter(connect(), noLegacy).read()).state).toEqual(original);
+  });
+
+  it('deduplicates the same submission across concurrent instances and after a restart without another write', async () => {
+    const db = connect(), original = fixture();
+    await initializeEventDatabase(db, original);
+    const post = async (adapter: ReturnType<typeof tursoAdapter>) => {
+      try {
+        return await transact(state => submitLetter(state, state.participants[0], {
+          requestId: 'bd6c8f1e-1d97-4d35-9c56-b067f968e8be', body: '한 통', ornament: 'star',
+        }), adapter);
+      } catch (error) {
+        if (error instanceof LetterAlreadySubmitted) return error.letterId;
+        throw error;
+      }
+    };
+    const a = tursoAdapter(db), b = tursoAdapter(connect());
+    const results = await Promise.all([post(a), post(b), post(a)]);
+    expect(new Set(results).size).toBe(1);
+    const fresh = tursoAdapter(connect()), saved = await fresh.read();
+    expect(saved.state.letters).toHaveLength(1);
+    expect(saved.state.revision).toBe(original.revision + 1);
+    expect(await post(fresh)).toBe(results[0]);
+    expect((await fresh.read()).etag).toBe(saved.etag);
+  });
+
+  it('restores receipts for saved and deleted letters and acknowledges both original submissions', async () => {
+    const state = fixture();
+    const original = { requestId: '950d0581-ccfa-41f3-8fd7-ecc387150869', body: '첫 편지', ornament: 'star' };
+    const removed = { ...original, requestId: 'd42693b8-e360-4d40-96ef-fa5918b9c20e', recipientId: state.participants[1].id };
+    const firstId = submitLetter(state, state.participants[0], original);
+    const secondId = submitLetter(state, state.participants[0], removed);
+    removeParticipant(state, state.participants[1].ticketId);
+    const db = connect();
+    await initializeEventDatabase(db, JSON.parse(JSON.stringify(state)));
+    const restored = (await tursoAdapter(db).read()).state;
+    for (const [input, id] of [[original, firstId], [removed, secondId]] as const) {
+      expect(() => submitLetter(restored, restored.participants[0], input)).toThrow(expect.objectContaining({ letterId: id }));
+    }
+    expect(restored.letters.map(l => l.id)).toEqual([firstId]);
   });
 
   it('shares an indexed read across 50 callers and transfers only the version when unchanged', async () => {
