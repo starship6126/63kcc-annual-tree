@@ -1,1 +1,4 @@
-{"regions":["icn1"]}
+{
+  "regions": ["icn1"],
+  "buildCommand": "npm run build && npm run db:check-release -- --vercel"
+}

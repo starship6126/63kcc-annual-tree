@@ -9,7 +9,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage",
     "qr:generate": "node scripts/generate-join-qr.mjs",
-    "db:restore": "node scripts/restore-event.mjs"
+    "db:restore": "node scripts/restore-event.mjs",
+    "db:backup": "node scripts/release-store.mjs backup",
+    "db:check-release": "node scripts/release-store.mjs check",
+    "db:verify-bootstrap": "node scripts/release-store.mjs bootstrap"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",

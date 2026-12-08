@@ -30,7 +30,7 @@ function uniqueIdentifiers(values: string[]): boolean {
 }
 
 /** Accept the complete private snapshot, including older accounts without attendance or passwords. */
-function assertSnapshot(value: unknown): asserts value is State {
+export function assertSnapshot(value: unknown): asserts value is State {
   const s = value as Partial<State> | null;
   const invalid = () => new Error('Expected a complete private event snapshot');
   if (!s || typeof s.revision !== 'number' || !Number.isSafeInteger(s.revision) || s.revision < 0
