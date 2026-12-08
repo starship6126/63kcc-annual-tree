@@ -1,7 +1,12 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createClient } from '@libsql/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { eventView } from '../lib/domain';
 import { bootstrapProof, savePrivateBackup } from '../lib/release-backup';
-import { snapshotProof } from '../lib/release-store';
+import { readReleaseSnapshot, snapshotProof } from '../lib/release-store';
+import { initializeEventDatabase, tursoAdapter } from '../lib/turso-store';
 import { fixture, write } from './fixtures';
 
 const blob = vi.hoisted(() => ({ put: vi.fn(), get: vi.fn(), blobs: new Map<string, string>() }));
@@ -55,4 +60,28 @@ it('issues the first deployment proof only after private data and the current pu
   const reads = blob.get.mock.calls.length;
   await expect(bootstrapProof(snap, 'https://unrelated.example/data')).rejects.toThrow('경로');
   expect(blob.get).toHaveBeenCalledTimes(reads);
+});
+
+it('compares an independent Turso recovery branch field for field without using Blob', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kcc-native-backup-'));
+  const targetUrl = 'file:' + join(dir, 'target.db'), backupUrl = 'file:' + join(dir, 'recovery.db');
+  const target = createClient({ url: targetUrl }), recovery = createClient({ url: backupUrl });
+  const env = { ...key, TURSO_DATABASE_URL: targetUrl, KCC_BACKUP_DATABASE_URL: backupUrl, KCC_BACKUP_AUTH_TOKEN: 'test-read-only' };
+  try {
+    const { state } = source();
+    await initializeEventDatabase(target, state); await initializeEventDatabase(recovery, state);
+    const snapshot = await readReleaseSnapshot(env);
+    vi.stubGlobal('fetch', async () => Response.json(eventView(state, null, false)));
+    await expect(bootstrapProof(snapshot, '--turso-backup', env)).resolves.toBe(snapshot.proof.fingerprint);
+    const archived = tursoAdapter(recovery);
+    const row = await archived.read();
+    row.state.letters[1].body = 'other private letter';
+    await archived.write(row.state, row.etag);
+    await expect(bootstrapProof(snapshot, '--turso-backup', env)).rejects.toThrow('전체 기록');
+    await expect(bootstrapProof(snapshot, '--turso-backup', { ...env, KCC_BACKUP_DATABASE_URL: targetUrl }))
+      .rejects.toThrow('독립된');
+    await expect(bootstrapProof(snapshot, '--turso-backup', { ...env, KCC_BACKUP_AUTH_TOKEN: '' }))
+      .rejects.toThrow('읽기 연결');
+    expect(blob.get).not.toHaveBeenCalled(); expect(blob.put).not.toHaveBeenCalled();
+  } finally { target.close(); recovery.close(); await rm(dir, { recursive: true, force: true }); }
 });

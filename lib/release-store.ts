@@ -26,15 +26,19 @@ export function allowsReleaseCheck(header: string | null, env: Env): boolean {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-export function snapshotProof(state: State, databaseUrl: string, env: Env): Proof {
-  assertSnapshot(state);
+export function databaseIdentity(databaseUrl: string): string {
   // libsql and HTTPS can address the same database. Include the port, path and
   // query in the identity, including when a proxy serves several databases.
   const endpoint = new URL(databaseUrl.replace(/^libsql:/i, 'https:'));
   endpoint.hash = '';
   endpoint.searchParams.sort();
+  return endpoint.href;
+}
+
+export function snapshotProof(state: State, databaseUrl: string, env: Env): Proof {
+  assertSnapshot(state);
   const fingerprint = releaseMac(env).update('kcc-release-snapshot-v1\0')
-    .update(endpoint.href).update('\0kcc_event\0').update(JSON.stringify(state)).digest('hex');
+    .update(databaseIdentity(databaseUrl)).update('\0kcc_event\0').update(JSON.stringify(state)).digest('hex');
   return { revision: state.revision, fingerprint };
 }
 
