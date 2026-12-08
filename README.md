@@ -53,10 +53,11 @@ npm run dev
 - `SESSION_SECRET`: 32자 이상 난수. 세션 서명과 호환용 이전 코드 자료 보호에 사용하므로 행사 중 유지한다.
 - `ADMIN_KEY`: 운영자 로그인용 난수 키.
 - `CRON_SECRET`: 이전 cleanup 호환 경로의 인증용 키. 예약 Cron은 설정하지 않는다.
-- `BLOB_READ_WRITE_TOKEN`은 이전 **private** Vercel Blob에서 행사 원본을 가져올 때 사용한다. 운영 사이트는 Turso로만 읽고 쓴다.
+- `BLOB_READ_WRITE_TOKEN`은 이전 **private** Vercel Blob에서 행사 원본을 가져오거나 운영자가 비공개 백업을 저장하고 검증할 때 사용한다. 운영 사이트의 요청은 Turso로 읽고 쓴다.
 - `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`은 행사 전용 Turso DB의 서버 측 연결 정보다. 로컬 개발은 `file:/절대경로/tree.db`로 디스크에 보관할 수 있다.
 - Vercel에서는 운영 DB 주소와 토큰을 Production에만 지정한다. Preview에는 별도의 빈 Turso DB를 만들어 `TURSO_PREVIEW_DATABASE_URL`, `TURSO_PREVIEW_AUTH_TOKEN`을 지정한다. 첫 조회에서 테스트용 행사를 초기화하며 이후 배포에서도 같은 미리보기 자료를 사용한다.
 - `KCC_EVENT_STORAGE=turso`를 Production에 지정하면 추후 DB 연결 변수가 누락돼도 기존 Blob에 다시 쓰지 않는다.
+- `KCC_RELEASE_CHECK_KEY`는 Production 전용 32바이트 난수를 소문자 16진수로 저장한다. Vercel은 운영 빌드가 끝나면 공개 배포와 새 빌드가 읽은 DB 주소와 전체 행사 기록의 서명, 행사 버전을 대조한다. 데이터가 다르거나 한쪽을 확인할 수 없으면 배포가 중단된다.
 
 환경 변수를 Vercel 프로젝트의 각 대상 환경에 설정한다. 클라우드 개발 환경에서 HTTP proxy가 필요한 경우에만 `NODE_OPTIONS='--import ./scripts/proxy.mjs'`를 사용한다.
 
@@ -65,6 +66,13 @@ npm run dev
 1. Vercel 프로젝트의 **Storage → Create Database → Turso Cloud**에서 팀의 기존 **Starter ($0)** 설치를 선택한다. 행사 전용 DB 하나를 만들고 이 프로젝트의 **Production**에만 연결한다. 해당 설치의 무료 한도는 팀 합산 월 읽기 5억 행, 쓰기 1천만 행, 저장 공간 5GB다. 실제 잔여량은 Turso의 Usage에서 확인한다.
 2. 기존 저장소에 쓰는 요청을 중단하고 진행 중인 쓰기가 끝난 뒤, 운영 자격 증명이 설정된 환경에서 `npm run db:restore -- --from-blob`을 한 번 실행한다. 이 명령은 비어 있는 DB에 원본을 가져오고 다시 읽어 회원·편지·설정을 포함한 전체 기록을 대조한다. 기존 DB와 원본의 내용이 다르면 현재 DB를 보존하고 중단한다. 전체 백업 JSON으로 복원할 때는 `npm run db:restore -- /보호된/경로/행사-원본.json`을 사용한다.
 3. Production에 `KCC_EVENT_STORAGE=turso`를 설정하고 재배포한다. `/api/event`, `/api/tree`의 200 응답과 기존 참가자·편지 수를 확인한다. 운영 요청은 준비된 Turso DB만 사용한다. 이후 DB가 누락되면 503을 반환해 운영자가 최신 자료로 복원할 수 있게 한다.
+
+### 운영 데이터 복구와 첫 배포
+
+1. Turso에서 현재 행사 자료를 보유한 원본을 확인한다. 해당 연결에서 `npm run db:backup`을 실행하면 기존 private Blob에 새 백업을 쓰고 다시 읽어 모든 필드를 대조한다. 이전 Blob 원본을 별도로 보존하려면 `npm run db:backup -- --from-blob`을 실행한다. 각 명령은 행사 버전, 저장 경로, 공개 장식과의 일치 여부를 출력한다.
+2. 수정본을 최신 원본 DB에 연결한다. 복원이 필요한 경우 원본을 보존하고 빈 운영 DB에서 `npm run db:restore -- --backup <비공개 백업 경로>`를 실행한다. 현재 사이트가 최신 자료를 계속 받는 동안에는 그 DB를 직접 공유하거나 전환 직전 쓰기를 일시 중지해 마지막 변경까지 대조한다.
+3. 기존 공개 배포가 아직 저장소 검증을 지원하지 않는 첫 전환에는 `npm run db:verify-bootstrap -- <최신 원본에서 만든 백업 경로>`를 실행한다. 대상 DB의 회원·편지·추첨 상태 등 전체 기록이 백업과 같고 현재 공개 행사의 버전과 장식도 일치할 때만 출력되는 `KCC_BOOTSTRAP_STORE_PROOF`를 Vercel Production에 설정한다. 배포 직전 데이터가 바뀌면 최신 백업으로 다시 대조한다.
+4. 후보 배포의 `/api/event`와 공개 사이트의 결과를 확인한 뒤 공개 주소를 전환한다. 이후에는 두 배포가 전체 기록을 직접 검증하므로 최초 확인값을 제거한다. 원본과 대상의 내용이 다른 동안에는 현재 사이트를 계속 운영한다.
 
 ## 디자인과 배포
 
