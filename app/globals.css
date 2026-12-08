@@ -84,7 +84,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .tree-edges {
     --edge-blur: clamp(8px, 1.5vh, 24px);
     --edge-pad: calc(2 * var(--edge-blur));
-    --edge-feather: min(var(--tree-scene-gutter), var(--edge-pad));
+    /* Carry one sixteenth of the photo into each gutter before it softens. */
+    --edge-blend-start: calc(var(--tree-scene-gutter) - var(--tree-scene-width) / 16);
     position: absolute;
     inset: 0 calc(0px - var(--tree-scene-gutter));
     z-index: 1;
@@ -93,27 +94,42 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     pointer-events: none;
     mask-image: linear-gradient(to right,
       black var(--tree-scene-gutter),
-      transparent calc(var(--tree-scene-gutter) + var(--edge-feather)),
-      transparent calc(100% - var(--tree-scene-gutter) - var(--edge-feather)),
+      transparent var(--tree-scene-gutter) calc(100% - var(--tree-scene-gutter)),
       black calc(100% - var(--tree-scene-gutter)));
   }
-  .tree-edges::before, .tree-edges::after {
-    content: '';
+  .tree-edge-photo {
+    --edge-photo: url('/annual-tree-clear.webp');
     position: absolute;
-    inset: calc(0px - var(--edge-pad));
-    /* Extend just the outer strips of the photograph, keeping the skyline at the same height. */
-    border: 0 solid transparent;
-    border-inline-width: calc(var(--tree-scene-gutter) + 2 * var(--edge-pad));
-    border-image-slice: 0 3%;
-    filter: blur(var(--edge-blur)) brightness(.9);
+    inset: 0;
   }
-  .tree-edges::before { border-image-source: url('/annual-tree-clear.webp'); }
-  .tree-edges::after {
-    border-image-source: url('/annual-tree-snow.webp');
+  .tree-edge-snow {
+    --edge-photo: url('/annual-tree-snow.webp');
     opacity: 0;
     transition: opacity var(--tree-weather-fade) linear;
   }
-  .tree-viewport:has([data-scene-snow][data-active='true']) > .tree-edges::after { opacity: 1; }
+  .tree-viewport:has([data-scene-snow][data-active='true']) .tree-edge-snow { opacity: 1; }
+  .tree-edge-photo::before, .tree-edge-photo::after {
+    content: '';
+    position: absolute;
+  }
+  .tree-edge-photo::before {
+    inset: calc(0px - var(--edge-pad));
+    border: 0 solid transparent;
+    border-inline-width: calc(var(--tree-scene-gutter) + 2 * var(--edge-pad));
+    border-image-source: var(--edge-photo);
+    border-image-slice: 0 3%;
+    filter: blur(var(--edge-blur)) brightness(.9);
+  }
+  .tree-edge-photo::after {
+    inset: 0;
+    /* The reflected tiles meet the original at its edges, at the same scale and horizon. */
+    background: var(--edge-photo) center / auto 100% repeat-x;
+    transform: scaleX(-1);
+    mask-image: linear-gradient(to right,
+      transparent calc(var(--edge-blend-start) - 2 * var(--edge-pad)),
+      black var(--edge-blend-start) calc(100% - var(--edge-blend-start)),
+      transparent calc(100% - var(--edge-blend-start) + 2 * var(--edge-pad)));
+  }
 }
 .site-header {
   position: relative;

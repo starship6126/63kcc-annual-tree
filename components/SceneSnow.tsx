@@ -44,6 +44,14 @@ const flakes = Array.from({ length: 32 }, (_, index) => ({
   '--snow-delay': `${-(index * 7.3 % (18 + index % 9 * 2))}s`,
 }) as CSSProperties);
 
+export function SceneEdges({ shaded = false }: { shaded?: boolean }) {
+  return <div className="tree-edges" aria-hidden="true">
+    <div className="tree-edge-photo" />
+    <div className="tree-edge-photo tree-edge-snow" />
+    {shaded && <div className="scene-shade" />}
+  </div>;
+}
+
 export function SceneSnow({ enabled }: { enabled: boolean }) {
   const [snowPhotoReady, setSnowPhotoReady] = useState(false);
   // A cached photo can finish loading before React attaches the load handler.
