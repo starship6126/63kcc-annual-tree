@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { put } from '@vercel/blob';
 import type { State } from './domain';
 import { EVENT_BLOB_PATH, isEventBackupPath, readStoredEventBlob } from './event-blob.ts';
-import { matchesLegacyView, ReleaseCheckError, type ReleaseSnapshot } from './release-store.ts';
+import { databaseIdentity, matchesLegacyView, readReleaseSnapshot, ReleaseCheckError, type ReleaseSnapshot } from './release-store.ts';
 import { assertSnapshot } from './turso-store.ts';
 
 // A source version gets one immutable private object. The filename does not
@@ -29,10 +29,19 @@ export async function savePrivateBackup(state: State, sourceVersion: string) {
   return pathname;
 }
 
-export async function bootstrapProof(snapshot: ReleaseSnapshot, pathname: string) {
-  if (pathname !== EVENT_BLOB_PATH && !isEventBackupPath(pathname))
-    throw new ReleaseCheckError('검증할 행사 백업 경로를 확인해주세요.');
-  const backup = await readStoredEventBlob(pathname);
+export async function bootstrapProof(snapshot: ReleaseSnapshot, source: string, env: Record<string, string | undefined> = process.env) {
+  let backup: { state: State } | null;
+  if (source === '--turso-backup') {
+    const url = env.KCC_BACKUP_DATABASE_URL;
+    const token = env.KCC_BACKUP_AUTH_TOKEN;
+    if (!env.TURSO_DATABASE_URL || !url || !token || databaseIdentity(url) === databaseIdentity(env.TURSO_DATABASE_URL))
+      throw new ReleaseCheckError('대상 DB와 독립된 Turso 백업 브랜치의 읽기 연결이 필요합니다.');
+    backup = await readReleaseSnapshot({ ...env, TURSO_DATABASE_URL: url, TURSO_AUTH_TOKEN: token });
+  } else {
+    if (source !== EVENT_BLOB_PATH && !isEventBackupPath(source))
+      throw new ReleaseCheckError('검증할 행사 백업 경로를 확인해주세요.');
+    backup = await readStoredEventBlob(source);
+  }
   if (!backup || !isDeepStrictEqual(backup.state, snapshot.state))
     throw new ReleaseCheckError('운영 백업과 대상 DB의 전체 기록이 다릅니다.');
   if (!await matchesLegacyView(snapshot.state))

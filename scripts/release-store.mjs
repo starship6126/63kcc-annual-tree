@@ -34,7 +34,7 @@ async function run() {
     const fingerprint = await bootstrapProof(await readReleaseSnapshot(), argument);
     console.log(`KCC_BOOTSTRAP_STORE_PROOF=${fingerprint}`);
   } else {
-    throw new ReleaseCheckError('check, backup 또는 bootstrap <비공개 백업 경로>를 지정해주세요.');
+    throw new ReleaseCheckError('check, backup 또는 bootstrap <비공개 백업 경로 | --turso-backup>을 지정해주세요.');
   }
 }
 
