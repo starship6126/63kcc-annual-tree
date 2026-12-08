@@ -13,7 +13,7 @@ import StageOrnament from '../components/StageOrnament';
 import StageAtmosphere from '../components/StageAtmosphere';
 import HomeSceneMenu, { TreePager } from '../components/HomeSceneMenu';
 import ProfileModal from '../components/ProfileModal';
-import { SceneSnow, useSceneSnow } from '../components/SceneSnow';
+import { SceneEdges, SceneSnow, useSceneSnow } from '../components/SceneSnow';
 import SceneMusic from '../components/SceneMusic';
 import { arrangeTreeOrnaments, getTreePage, ORNAMENTS_PER_TREE } from '../lib/tree-pages';
 import './home.css';
@@ -261,7 +261,7 @@ export default function Home() {
   return <div className={demo ? undefined : 'tree-viewport'}>
     <SceneMusic snow={snow} home />
     {demo ? <DrawScreen draw={demo} demo backLabel="가상 체험을 마치고 트리로 돌아가기" onBack={() => setLocalDemo(null)} /> : <>
-    <div className="tree-edges" aria-hidden="true"><div className="scene-shade" /></div>
+    <SceneEdges shaded />
     <main className={`home-page photo-home ${isParticipant ? 'home-participant' : 'home-entry'}`}>
     {isParticipant ? <a href="#main-content" className="skip-link">본문으로 건너뛰기</a> : null}
     <header className="site-header">
