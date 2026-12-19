@@ -272,16 +272,26 @@ export default function Pinball({ entrants, winners, seed, engineVersion, onComp
     : results.length ? `${results.length}명이 도착했어요` : '누가 가장 먼저 도착할까요?';
   const finishRule = `결승선을 먼저 통과한 ${winnerCount}명이 당첨돼요`;
   return (
-    <section ref={sectionRef} className="kcc-pinball" data-scene={scene} data-race-mode={seeded ? 'seeded' : 'legacy'} data-presentation={presentation ? 'true' : undefined} aria-label="실명 장식 럭키드로우">
+    <section ref={sectionRef} className="kcc-pinball" data-scene={scene} data-race-mode={seeded ? 'seeded' : 'legacy'}
+      data-presentation={presentation ? 'true' : undefined} data-single-result={winnerCount === 1 && results.length === 1 ? true : undefined}
+      aria-label="실명 장식 럭키드로우">
       <div className="kcc-pinball-layout">
-        <p className="kcc-pinball-meta"><span>{count}명 참여</span><span>1인 1개</span>{winnerCount > 0 && <span>2등 {winnerCount}명</span>}</p>
+        <p className="kcc-pinball-meta"><span>{count}명 참여</span><span>1인 1개</span>{winnerCount > 0 && <span>당첨 {winnerCount}명</span>}</p>
         {seeded && compatible ? <div className="kcc-pinball-field" ref={fieldRef}>
           <canvas ref={canvasRef} role="img" aria-label={`${count}명의 이름이 적힌 장식이 고정된 코스를 내려가요. ${finishRule}.`} />
         </div> : <div className="kcc-pinball-legacy"><p>{status}</p><span>{compatible ? snapshot.legacyWinners.length ? '이전 추첨에서 저장된 당첨자를 보여드려요.' : '운영자에게 추첨 기록을 확인해 주세요.' : '이 추첨은 현재 화면에서 재생할 수 없어요.'}</span></div>}
         <div className="kcc-pinball-outcome" tabIndex={presentation ? 0 : undefined} role="region" aria-label="추첨 진행과 결과">
           {scene === 'ready' ? <div className="kcc-pinball-start"><p>내 이름이 적힌 공을 찾아보세요</p><button type="button" className="btn btn-primary" onClick={start} disabled={!valid}>{valid ? '추첨 시작하기' : '참여자를 기다리고 있어요'}<span aria-hidden="true">↘</span></button><span>{finishRule}</span></div> : <>
             <div className="kcc-pinball-progress"><p>{status}</p>{seeded && compatible && <><output aria-label="추첨 남은 시간">{remaining}<small>초</small></output><span>{reducedMotion ? '동작을 줄여 도착선을 보여드려요' : '각 공 옆에서 이름을 확인해보세요'}</span><div className="kcc-pinball-progress-track" aria-hidden="true"><i style={{ width: `${Math.min(100, elapsedMs / RACE_DURATION_MS * 100)}%` }} /></div></>}</div>
-            {results.length > 0 && <div className="kcc-pinball-winners" aria-label={seeded ? '실제 도착 순서로 정해진 2등 당첨자' : '저장된 2등 당첨자'}>{results.map(({ ticket, rank, timeMs }) => <div className="kcc-pinball-winner" key={ticket.id} data-ticket-id={ticket.id} data-finish-rank={seeded ? rank : undefined} data-finish-time={timeMs ?? undefined}><span className="kcc-pinball-place">2등{seeded ? ` · ${rank}번째 도착` : ''}</span><strong>{drawTicketName(ticket)}</strong></div>)}</div>}
+            {results.length > 0 && <div className="kcc-pinball-winners" role="group" aria-label={seeded ? '추첨 당첨자' : '저장된 당첨자'}>
+              {results.map(({ ticket, rank, timeMs }) => (
+                <div className="kcc-pinball-winner" key={ticket.id} data-ticket-id={ticket.id}
+                  data-finish-rank={seeded ? rank : undefined} data-finish-time={timeMs ?? undefined}>
+                  <span className="kcc-pinball-place">당첨</span>
+                  <strong>{drawTicketName(ticket)}</strong>
+                </div>
+              ))}
+            </div>}
           </>}
           <details className="kcc-pinball-roster"><summary>참여자 실명 {count}명 보기</summary><ul>{displayTickets.map(ticket => <li key={ticket.id}>{drawTicketName(ticket)}</li>)}</ul></details>
         </div>
@@ -312,6 +322,25 @@ export default function Pinball({ entrants, winners, seed, engineVersion, onComp
         .kcc-pinball[data-presentation='true'] .kcc-pinball-winner strong{font-size:clamp(14px,min(1.8cqw,2.8cqh),28px)}.kcc-pinball[data-presentation='true'] .kcc-pinball-place{font-size:clamp(11px,min(1.1cqw,1.8cqh),14px)}.kcc-pinball[data-presentation='true'] .kcc-pinball-roster{font-size:clamp(11px,min(1.1cqw,1.8cqh),14px)}
         .kcc-pinball[data-scene='finished'] .kcc-pinball-progress output,.kcc-pinball[data-scene='finished'] .kcc-pinball-progress>span,.kcc-pinball[data-scene='finished'] .kcc-pinball-progress-track{display:none}
         @container kcc-draw (min-aspect-ratio:5/4){.kcc-pinball[data-presentation='true'] .kcc-pinball-layout{grid-template-columns:minmax(0,4fr) minmax(140px,1fr);grid-template-rows:auto minmax(0,1fr);column-gap:clamp(16px,min(2.2cqw,4cqh),56px)}.kcc-pinball[data-presentation='true'] .kcc-pinball-meta{grid-column:1/-1;justify-content:flex-start}.kcc-pinball[data-presentation='true'] .kcc-pinball-outcome{grid-column:2;grid-row:2;border-top:0;border-left:1px solid var(--line);padding:0 0 0 clamp(12px,min(2cqw,3cqh),40px)}.kcc-pinball[data-presentation='true'] .kcc-pinball-progress{display:block}.kcc-pinball[data-presentation='true'] .kcc-pinball-progress>p{margin-bottom:12px}.kcc-pinball[data-presentation='true'] .kcc-pinball-progress output{font-size:clamp(24px,min(3cqw,4cqh),40px)}.kcc-pinball[data-presentation='true'] .kcc-pinball-progress>span{margin-top:12px}.kcc-pinball[data-presentation='true'] .kcc-pinball-winners{display:flex;flex-direction:column;gap:clamp(16px,3cqh,40px)}.kcc-pinball[data-presentation='true'] .kcc-pinball-winner{text-align:left;padding:0}.kcc-pinball[data-presentation='true'] .kcc-pinball-roster{margin-top:auto}}
+        .kcc-pinball[data-single-result] .kcc-pinball-winner strong {
+          font-size: clamp(32px, min(11cqw, 9cqh), 88px);
+          font-weight: 700;
+          line-height: 1.15;
+          text-shadow: 0 2px 8px rgba(0,0,0,.7);
+        }
+        .kcc-pinball[data-single-result][data-scene='finished'] .kcc-pinball-progress {
+          display: none;
+        }
+        @container kcc-draw (aspect-ratio < 5/4) {
+          .kcc-pinball[data-single-result] .kcc-pinball-layout {
+            grid-template-rows: auto minmax(0, 1fr) fit-content(60%);
+          }
+        }
+        @container kcc-draw (min-aspect-ratio:5/4) {
+          .kcc-pinball[data-single-result] .kcc-pinball-layout {
+            grid-template-columns: minmax(0, 2fr) minmax(min(400px, 68%), 1fr);
+          }
+        }
       `}</style>
     </section>
   );
