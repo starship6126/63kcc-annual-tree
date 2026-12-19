@@ -78,7 +78,7 @@ describe('shared public tree cache boundary', () => {
     vi.setSystemTime(OPEN + 30_000);
     const { response, data } = await get();
     expect(response.status).toBe(200); expect(data.draw.status).toBe('complete');
-    expect(data.draw.winners).toHaveLength(3); expect(data.draw.entrants).toEqual(entrants);
+    expect(data.draw.winners).toHaveLength(1); expect(data.draw.entrants).toEqual(entrants);
     expect(state.draw!.status).toBe('complete');
   });
 

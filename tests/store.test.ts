@@ -228,7 +228,7 @@ describe('storage compare-and-swap acceptance', () => {
     const finishes = await Promise.all(Array.from({ length: 4 }, () => transact(s => finishDraw(s, CLOSE + 30_000), memory.adapter, CLOSE + 30_000)));
     expect(finishes.every(draw => JSON.stringify(draw) === JSON.stringify(finishes[0]))).toBe(true);
     expect(finishes[0].status).toBe('complete');
-    expect(new Set(finishes[0].winners.map(p => p.id)).size).toBe(3);
+    expect(finishes[0].winners).toHaveLength(1);
     expect(finishes[0].seed).toBe(results[0].seed);
     expect(memory.state.draw).toEqual(finishes[0]);
   });

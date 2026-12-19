@@ -1,3 +1,5 @@
+import type { DrawEngineVersion } from './draw-rules';
+
 export type Ornament = 'bauble' | 'star' | 'heart' | 'gift' | 'bell' | 'snow';
 export type Phase = 'upcoming' | 'writing' | 'closed' | 'revealed' | 'expired';
 export interface Person { id: string; name: string }
@@ -17,7 +19,7 @@ export interface DrawFinish { ticketId: string; timeMs: number; rank: number }
 export interface Draw {
   entrants: Ticket[]; winners: Ticket[]; drawnAt: string;
   // Older saved draws have only the three fields above and remain immutable results.
-  seed?: string; engineVersion?: 1; status?: 'running' | 'complete';
+  seed?: string; engineVersion?: DrawEngineVersion; status?: 'running' | 'complete';
   completedAt?: string; finishes?: DrawFinish[];
 }
 export interface EventView {

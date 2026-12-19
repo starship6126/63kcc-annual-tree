@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Ornament, Ticket } from '../lib/types';
 import { advanceDrawRace, createDrawRace, getRaceCorridor, RACE_DURATION_MS, RACE_MAP, RACE_PEGS, RACE_SLOPES, RACE_TRACK_POINTS, type DrawRace, type RaceFinish } from '../lib/draw-race';
+import { raceWinnerCount } from '../lib/draw-rules';
 import { shortenDrawLabel } from '../lib/draw-map';
 import { drawTicketName } from '../lib/draw-identity';
 
@@ -83,7 +84,7 @@ function drawOrnament(context: CanvasRenderingContext2D, ornament: Ornament, rad
 
 
 // The viewport only transforms the fixed engine world; it never changes the race.
-function paintRace(context: CanvasRenderingContext2D, race: DrawRace, tickets: Ticket[], view: View, reduced: boolean) {
+function paintRace(context: CanvasRenderingContext2D, race: DrawRace, tickets: Ticket[], view: View, reduced: boolean, winningFinishes: RaceFinish[]) {
   const { width, height } = view;
   const scale = Math.min(Math.max(width / RACE_MAP.width, Math.min(height / 850, width / 600)), height / 400);
   const visibleHeight = height / scale; const visibleWidth = width / scale;
@@ -126,7 +127,7 @@ function paintRace(context: CanvasRenderingContext2D, race: DrawRace, tickets: T
     context.fillStyle = (index + row) % 2 ? '#355347' : '#e5d2a3';
     context.fillRect(goal.left + index * block, RACE_MAP.finishY + row * 7, block + .1, 7);
   }
-  const winnerIds = new Set(race.finishes.slice(0, 3).map(finish => finish.ticketId));
+  const winnerIds = new Set(winningFinishes.map(finish => finish.ticketId));
   // Crossed balls leave the visible course after a short fade; their engine positions stay untouched.
   const ballOpacity = (finishedAtMs: number | null) => finishedAtMs === null ? 1 : clamp(1 - (race.elapsedMs - finishedAtMs - 500) / 900, 0, 1);
   for (const ball of race.balls) {
@@ -157,7 +158,7 @@ function paintRace(context: CanvasRenderingContext2D, race: DrawRace, tickets: T
   }
   if (RACE_MAP.finishY >= cameraY && RACE_MAP.finishY <= cameraY + visibleHeight) {
     context.font = `500 12px ${view.fontFamily}`; context.fillStyle = '#e5d2a3'; context.textAlign = 'center';
-    context.fillText('도착선 · 먼저 도착한 3명', (goal.center - view.cameraX) * scale, (RACE_MAP.finishY - cameraY) * scale + 32);
+    context.fillText('결승선', (goal.center - view.cameraX) * scale, (RACE_MAP.finishY - cameraY) * scale + 32);
   }
   // Overview markers are the same physical balls, including those outside the main camera.
   const miniWidth = clamp(width * .08, 34, 72); const miniHeight = Math.min(height * .48, miniWidth * 4.5);
@@ -190,7 +191,9 @@ export default function Pinball({ entrants, winners, seed, engineVersion, onComp
     });
   }, [entrants, snapshot]);
   const displayRef = useRef(displayTickets);
-  const seeded = Boolean(snapshot.seed); const compatible = !seeded || snapshot.engineVersion === 1;
+  const seeded = Boolean(snapshot.seed);
+  const winnerCount = seeded ? raceWinnerCount(snapshot.engineVersion) : snapshot.legacyWinners.length;
+  const compatible = !seeded || winnerCount > 0;
   const [scene, setScene] = useState<Scene>(seeded && compatible ? 'ready' : 'finished');
   const [elapsedMs, setElapsedMs] = useState(0); const [finishes, setFinishes] = useState<RaceFinish[]>([]);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -200,23 +203,23 @@ export default function Pinball({ entrants, winners, seed, engineVersion, onComp
   const startedRef = useRef(false); const completedRef = useRef(false); const startTimeRef = useRef<number | null>(null);
   const motionRef = useRef(false); const wakeRef = useRef<(() => void) | null>(null);
   useEffect(() => { displayRef.current = displayTickets; wakeRef.current?.(); }, [displayTickets]);
-  const valid = compatible && (seeded ? snapshot.entrants.length >= 3 : snapshot.legacyWinners.length > 0);
+  const valid = winnerCount > 0 && snapshot.entrants.length >= winnerCount;
   const finish = useCallback(() => {
     if (completedRef.current) return;
     completedRef.current = true; setElapsedMs(RACE_DURATION_MS); setScene('finished'); completionRef.current?.();
   }, []);
   const start = useCallback(() => {
-    if (startedRef.current || !snapshot.seed || snapshot.engineVersion !== 1 || snapshot.entrants.length < 3) return;
+    if (startedRef.current || !snapshot.seed || !valid) return;
     raceRef.current ??= createDrawRace(snapshot.entrants, snapshot.seed);
     startedRef.current = true; startTimeRef.current = performance.now(); setScene('running'); wakeRef.current?.();
-  }, [snapshot]);
+  }, [snapshot, valid]);
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
     const update = () => { motionRef.current = media.matches; setReducedMotion(media.matches); wakeRef.current?.(); };
     update(); media.addEventListener('change', update); return () => media.removeEventListener('change', update);
   }, []);
   useEffect(() => {
-    if (!snapshot.seed || snapshot.engineVersion !== 1 || snapshot.entrants.length < 3) return;
+    if (!snapshot.seed || !valid) return;
     const canvas = canvasRef.current; const field = fieldRef.current; const context = canvas?.getContext('2d');
     if (!canvas || !field || !context) return;
     const race = raceRef.current ??= createDrawRace(snapshot.entrants, snapshot.seed);
@@ -226,18 +229,19 @@ export default function Pinball({ entrants, winners, seed, engineVersion, onComp
       frame = 0; if (stopped) return;
       const elapsed = startTimeRef.current === null ? 0 : clamp(time - startTimeRef.current, 0, RACE_DURATION_MS);
       if (startedRef.current) advanceDrawRace(race, elapsed);
-      paintRace(context!, race, displayRef.current, view, motionRef.current);
+      const winningFinishes = race.finishes.slice(0, winnerCount);
+      paintRace(context!, race, displayRef.current, view, motionRef.current, winningFinishes);
       sectionRef.current?.setAttribute('data-camera-y', view.cameraY.toFixed(2));
       sectionRef.current?.setAttribute('data-race-elapsed', race.elapsedMs.toFixed(2));
-      sectionRef.current?.setAttribute('data-finish-count', String(race.finishes.length));
-      sectionRef.current?.setAttribute('data-finish-ids', JSON.stringify(race.finishes.slice(0, 3).map(item => item.ticketId)));
+      sectionRef.current?.setAttribute('data-finish-count', String(winningFinishes.length));
+      sectionRef.current?.setAttribute('data-finish-ids', JSON.stringify(winningFinishes.map(item => item.ticketId)));
       const goalScreenY = (RACE_MAP.finishY - view.cameraY) * view.scale;
       sectionRef.current?.setAttribute('data-finish-line-y', goalScreenY.toFixed(2));
       sectionRef.current?.setAttribute('data-finish-line-visible', String(goalScreenY >= 0 && goalScreenY <= view.height));
       const tick = Math.floor(elapsed / 100);
       if (startedRef.current && tick !== previousTick) { previousTick = tick; setElapsedMs(elapsed); }
-      if (race.finishes.length !== previousFinishCount) {
-        previousFinishCount = race.finishes.length; setFinishes(race.finishes.slice(0, 3).map(item => ({ ...item })));
+      if (winningFinishes.length !== previousFinishCount) {
+        previousFinishCount = winningFinishes.length; setFinishes(winningFinishes);
       }
       if (race.complete && startedRef.current) { finish(); return; }
       if (startedRef.current && !completedRef.current) frame = requestAnimationFrame(animate);
@@ -256,7 +260,7 @@ export default function Pinball({ entrants, winners, seed, engineVersion, onComp
     wakeRef.current = wake; resize();
     const observer = new ResizeObserver(resize); observer.observe(field); window.addEventListener('resize', resize);
     return () => { stopped = true; cancelAnimationFrame(frame); observer.disconnect(); window.removeEventListener('resize', resize); if (wakeRef.current === wake) wakeRef.current = null; };
-  }, [snapshot, finish]);
+  }, [snapshot, finish, valid, winnerCount]);
   useEffect(() => { if (autoStart) start(); }, [autoStart, start]);
 
   const byId = useMemo(() => new Map(displayTickets.map(ticket => [ticket.id, ticket])), [displayTickets]);
@@ -264,17 +268,18 @@ export default function Pinball({ entrants, winners, seed, engineVersion, onComp
     : snapshot.legacyWinners.map((ticket, index) => ({ ticket: byId.get(ticket.id) ?? ticket, rank: index + 1, timeMs: null }));
   const count = snapshot.entrants.length; const remaining = Math.max(0, Math.ceil((RACE_DURATION_MS - elapsedMs) / 1000));
   const status = !compatible ? '지원하지 않는 추첨 기록이에요' : !seeded ? snapshot.legacyWinners.length ? '저장된 추첨 결과' : '저장된 당첨자 정보가 없어요' : scene === 'finished'
-    ? results.length >= 3 ? '먼저 도착한 세 사람, 축하해요' : '도착 결과를 확인하고 있어요'
-    : results.length ? `${results.length}명이 도착했어요` : '먼저 도착선에 닿는 세 사람은 누구일까요';
+    ? results.length >= winnerCount ? '당첨을 축하해요!' : '도착 결과를 확인하고 있어요'
+    : results.length ? `${results.length}명이 도착했어요` : '누가 가장 먼저 도착할까요?';
+  const finishRule = `결승선을 먼저 통과한 ${winnerCount}명이 당첨돼요`;
   return (
     <section ref={sectionRef} className="kcc-pinball" data-scene={scene} data-race-mode={seeded ? 'seeded' : 'legacy'} data-presentation={presentation ? 'true' : undefined} aria-label="실명 장식 럭키드로우">
       <div className="kcc-pinball-layout">
-        <p className="kcc-pinball-meta"><span>{count}명 참여</span><span>1인 1개</span><span>2등 3명</span></p>
+        <p className="kcc-pinball-meta"><span>{count}명 참여</span><span>1인 1개</span>{winnerCount > 0 && <span>2등 {winnerCount}명</span>}</p>
         {seeded && compatible ? <div className="kcc-pinball-field" ref={fieldRef}>
-          <canvas ref={canvasRef} role="img" aria-label={`${count}명의 이름이 적힌 장식이 고정된 코스를 내려가요. 실제 도착선을 먼저 통과한 세 사람이 당첨돼요.`} />
+          <canvas ref={canvasRef} role="img" aria-label={`${count}명의 이름이 적힌 장식이 고정된 코스를 내려가요. ${finishRule}.`} />
         </div> : <div className="kcc-pinball-legacy"><p>{status}</p><span>{compatible ? snapshot.legacyWinners.length ? '이전 추첨에서 저장된 당첨자를 보여드려요.' : '운영자에게 추첨 기록을 확인해 주세요.' : '이 추첨은 현재 화면에서 재생할 수 없어요.'}</span></div>}
         <div className="kcc-pinball-outcome" tabIndex={presentation ? 0 : undefined} role="region" aria-label="추첨 진행과 결과">
-          {scene === 'ready' ? <div className="kcc-pinball-start"><p>내 이름이 적힌 공을 찾아보세요</p><button type="button" className="btn btn-primary" onClick={start} disabled={!valid}>{valid ? '추첨 시작하기' : '참여자를 기다리고 있어요'}<span aria-hidden="true">↘</span></button><span>도착선을 먼저 통과한 세 사람이 당첨돼요</span></div> : <>
+          {scene === 'ready' ? <div className="kcc-pinball-start"><p>내 이름이 적힌 공을 찾아보세요</p><button type="button" className="btn btn-primary" onClick={start} disabled={!valid}>{valid ? '추첨 시작하기' : '참여자를 기다리고 있어요'}<span aria-hidden="true">↘</span></button><span>{finishRule}</span></div> : <>
             <div className="kcc-pinball-progress"><p>{status}</p>{seeded && compatible && <><output aria-label="추첨 남은 시간">{remaining}<small>초</small></output><span>{reducedMotion ? '동작을 줄여 도착선을 보여드려요' : '각 공 옆에서 이름을 확인해보세요'}</span><div className="kcc-pinball-progress-track" aria-hidden="true"><i style={{ width: `${Math.min(100, elapsedMs / RACE_DURATION_MS * 100)}%` }} /></div></>}</div>
             {results.length > 0 && <div className="kcc-pinball-winners" aria-label={seeded ? '실제 도착 순서로 정해진 2등 당첨자' : '저장된 2등 당첨자'}>{results.map(({ ticket, rank, timeMs }) => <div className="kcc-pinball-winner" key={ticket.id} data-ticket-id={ticket.id} data-finish-rank={seeded ? rank : undefined} data-finish-time={timeMs ?? undefined}><span className="kcc-pinball-place">2등{seeded ? ` · ${rank}번째 도착` : ''}</span><strong>{drawTicketName(ticket)}</strong></div>)}</div>}
           </>}
@@ -295,7 +300,7 @@ export default function Pinball({ entrants, winners, seed, engineVersion, onComp
         .kcc-pinball-start button{justify-content:space-between;gap:20px;max-width:100%;padding:12px 20px;font-size:16px}
         .kcc-pinball-roster summary:focus-visible{outline:2px solid var(--text);outline-offset:4px}
         .kcc-pinball-progress{text-align:center}.kcc-pinball-progress>p{margin:0 0 8px;font-size:16px;line-height:1.5;word-break:keep-all}.kcc-pinball-progress output{display:block;font-size:28px;font-weight:500;line-height:1.2;color:var(--text);font-variant-numeric:tabular-nums}.kcc-pinball-progress output small{font-size:14px;margin-left:6px;font-weight:400}.kcc-pinball-progress>span{display:block;margin-top:8px;font-size:12px;line-height:1.5;color:var(--text-muted)}.kcc-pinball-progress-track{height:2px;width:100%;background:var(--line);margin-top:16px}.kcc-pinball-progress-track i{display:block;height:100%;background:var(--text)}
-        .kcc-pinball-winners{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.kcc-pinball-winner{min-width:0;padding:0 4px;text-align:center}.kcc-pinball-place{display:block;font-size:12px;color:var(--text-secondary);line-height:1.5;margin-bottom:4px}.kcc-pinball-winner strong{display:block;overflow-wrap:anywhere;word-break:keep-all;font-size:20px;font-weight:500;line-height:1.3;color:var(--text)}
+        .kcc-pinball-winners{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:16px}.kcc-pinball-winner{min-width:0;padding:0 4px;text-align:center}.kcc-pinball-place{display:block;font-size:12px;color:var(--text-secondary);line-height:1.5;margin-bottom:4px}.kcc-pinball-winner strong{display:block;overflow-wrap:anywhere;word-break:keep-all;font-size:20px;font-weight:500;line-height:1.3;color:var(--text)}
         .kcc-pinball-roster{font-size:12px;line-height:1.6;color:var(--text-secondary);margin-top:auto}.kcc-pinball-roster summary{min-height:44px;display:flex;align-items:center;cursor:pointer;list-style:inside}.kcc-pinball-roster ul{padding:0;margin:8px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;list-style:none}.kcc-pinball-roster li{overflow-wrap:anywhere;color:var(--text)}
         .kcc-pinball-live{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
         .kcc-pinball[data-presentation='true']{container-name:kcc-draw;container-type:size;display:flex;flex:1;align-self:stretch;width:100%;height:100%;max-width:none;max-height:100%;min-width:0;min-height:0}

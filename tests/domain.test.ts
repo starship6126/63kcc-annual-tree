@@ -248,7 +248,7 @@ describe('one-person-one-ball lucky draw', () => {
       const state = fixture(4); write(state, 0); write(state, 1); write(state, 2); state.writingOpen = writingOpen; state.readingOpen = readingOpen;
       const before = structuredClone(state);
       const draw = drawWinners(state, OPEN);
-      expect(draw).toMatchObject({ status: 'running', winners: [], engineVersion: 1 });
+      expect(draw).toMatchObject({ status: 'running', winners: [], engineVersion: 2 });
       expect(draw.entrants.map(ticket => ticket.id)).toEqual(state.participants.slice(0, 3).map(member => member.ticketId));
       expect(draw.entrants.every(ticket => ticket.ornament === 'star')).toBe(true);
       expect(phase(state, OPEN)).toBe(expectedPhase);
@@ -276,9 +276,9 @@ describe('one-person-one-ball lucky draw', () => {
     expect(tickets.every(t => !('codeHash' in t) && !('body' in t) && t.nickname === t.realName)).toBe(true);
   });
 
-  it.each([0, 1, 2])('requires at least three eligible authors when only %i have written despite five registered accounts', count => {
-    const state = fixture(5); for (let index = 0; index < count; index++) write(state, index); const before = structuredClone(state);
-    expect(eventView(state, null, false, OPEN).stats).toMatchObject({ participants: 5, eligible: count });
+  it('requires at least one eligible author even when five accounts are registered', () => {
+    const state = fixture(5); const before = structuredClone(state);
+    expect(eventView(state, null, false, OPEN).stats).toMatchObject({ participants: 5, eligible: 0 });
     status(() => drawWinners(state, OPEN), 400);
     status(() => drawWinners(state, CLOSE), 400);
     expect(state).toEqual(before);
@@ -336,13 +336,13 @@ describe('one-person-one-ball lucky draw', () => {
     expect(drawWinners(state, OPEN + 31_000)).toBe(complete); expect(state.draw).toEqual(completedBefore);
   });
 
-  it('starts an immutable race without picking winners, then persists its first three arrivals', () => {
+  it('starts an immutable race without picking winners, then persists only its first arrival', () => {
     const state = fixture(8);
     for (let i = 0; i < 8; i++) { write(state, i); write(state, i); }
     reveal(state, CLOSE);
     const first = drawWinners(state, CLOSE);
     expect(first.entrants).toHaveLength(8);
-    expect(first).toMatchObject({ winners: [], status: 'running', engineVersion: 1 });
+    expect(first).toMatchObject({ winners: [], status: 'running', engineVersion: 2 });
     expect(first.seed).toMatch(/^[a-f0-9]{32}$/);
     expect(drawWinners(state, CLOSE + 1000)).toBe(first);
     expect(first.drawnAt).toBe(new Date(CLOSE).toISOString());
@@ -354,9 +354,9 @@ describe('one-person-one-ball lucky draw', () => {
     const final = finishDraw(state, CLOSE + 30000);
     const simulated = simulateDrawRace(inputs.entrants, inputs.seed!);
     expect(final.winners).toEqual(simulated.winners);
-    expect(final.finishes).toEqual(simulated.finishes.slice(0, 3));
-    expect(final.winners).toHaveLength(3);
-    expect(new Set(final.winners.map(t => t.id)).size).toBe(3);
+    expect(final.finishes).toEqual(simulated.finishes);
+    expect(final.winners).toHaveLength(1);
+    expect(final.finishes).toHaveLength(1);
     expect(final.winners.every(w => final.entrants.some(t => t.id === w.id))).toBe(true);
     expect(final).toMatchObject({ seed: inputs.seed, entrants: inputs.entrants, drawnAt: inputs.drawnAt, status: 'complete' });
     expect(isDrawDue(state, CLOSE + 30000)).toBe(false);
@@ -372,7 +372,23 @@ describe('one-person-one-ball lucky draw', () => {
     state.letters.forEach(letter => { letter.hidden = true; });
     const settled = drawWinners(state, CLOSE + 31000);
     expect(settled).toMatchObject({ seed: started.seed, entrants: started.entrants, status: 'complete' });
-    expect(settled.winners).toHaveLength(3);
+    expect(settled.winners).toHaveLength(1);
+  });
+
+  it('finishes a running version-one race under its original rules, then starts a single-winner round with the full roster', () => {
+    const state = fixture(4);
+    for (let index = 0; index < 4; index++) write(state, index);
+    const entrants = eligibleTickets(state);
+    state.draw = { entrants, drawnAt: new Date(OPEN).toISOString(), winners: [], engineVersion: 1, seed: 'saved-v1-round', status: 'running' };
+    const due = OPEN + 30_000;
+    expect(isDrawDue(state, due)).toBe(true);
+    const old = finishDraw(state, due);
+    expect(old.winners).toHaveLength(3);
+    expect(old.finishes?.map(item => item.ticketId)).toEqual(old.winners.map(ticket => ticket.id));
+    expect(finishDraw(state, due)).toBe(old);
+    const next = drawWinners(state, due, old.drawnAt);
+    expect(next).toMatchObject({ entrants, engineVersion: 2, winners: [] });
+    expect(finishDraw(state, due + 30_000).winners).toHaveLength(1);
   });
 
   it('rejects a missing, deleted or unsupported race and preserves legacy saved results', () => {
