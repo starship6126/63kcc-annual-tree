@@ -204,8 +204,8 @@ export default function StagePage() {
     setSelectedLetterId(null); setAdminKey(''); setAdminLoginError(message); setAdminLoginOpen(true);
   }
   function enoughParticipants(view: EventView) {
-    if (view.stats.eligible >= 3) return true;
-    setDrawError(`추첨에는 파티 참가가 체크되고 전체편지를 쓴 사람이 3명 이상 필요해요. 현재 ${view.stats.eligible}명이 참여할 수 있어요.`);
+    if (view.stats.eligible > 0) return true;
+    setDrawError('파티 참가가 체크되고 전체편지를 쓴 사람이 아직 없어요.');
     return false;
   }
   async function createOfficialDraw(request: number, generation: number) {

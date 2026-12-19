@@ -133,10 +133,12 @@ export function advanceDrawRace(race: DrawRace, targetElapsedMs: number): DrawRa
   while (race.step < target) tick(race);
   return race;
 }
-export function simulateDrawRace(entrants: readonly Ticket[], seed: string): { winners: Ticket[]; finishes: RaceFinish[]; durationMs: number } {
-  const tickets = uniqueTickets(entrants); if (tickets.length < 3) throw new Error('At least three participants are required');
+export function simulateDrawRace(entrants: readonly Ticket[], seed: string, winnerCount: 1 | 3 = 1): { winners: Ticket[]; finishes: RaceFinish[]; durationMs: number } {
+  const tickets = uniqueTickets(entrants);
+  if (tickets.length < winnerCount) throw new Error('Not enough participants for this draw');
   const race = advanceDrawRace(createDrawRace(tickets, seed), RACE_DURATION_MS);
-  if (race.finishes.length < 3) throw new Error('The race did not produce three finishers');
+  const finishes = race.finishes.slice(0, winnerCount);
+  if (finishes.length !== winnerCount) throw new Error('The race did not produce enough finishers');
   const byId = new Map(tickets.map(ticket => [ticket.id, ticket]));
-  return { winners: race.finishes.slice(0, 3).map(finish => byId.get(finish.ticketId)!), finishes: race.finishes.slice(0, 3), durationMs: RACE_DURATION_MS };
+  return { winners: finishes.map(finish => byId.get(finish.ticketId)!), finishes, durationMs: RACE_DURATION_MS };
 }

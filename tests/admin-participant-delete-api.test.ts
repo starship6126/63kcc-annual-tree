@@ -105,7 +105,7 @@ describe('operator deletes one participant atomically', () => {
     const nonEntrant = register(state, 'late-code', { realName: '늦은등록', nickname: '늦은별명' }, OPEN)!;
     expect((await remove(nonEntrant.ticketId)).data).toEqual({ deleted: true, removedLetters: 0, removedCodes: 1 });
     expect(memory.state!.draw).toEqual(running);
-    memory.state!.draw = { ...running, status: 'complete', winners: running.entrants.slice(0, 3), completedAt: new Date(OPEN + 30_000).toISOString() };
+    memory.state!.draw = { ...running, status: 'complete', winners: running.entrants.slice(0, 1), completedAt: new Date(OPEN + 30_000).toISOString() };
     const completed = structuredClone(memory.state!.draw); const entrant = memory.state!.participants[0];
     expect((await remove(entrant.ticketId)).status).toBe(200); expect(memory.state!.draw).toEqual(completed);
     const event = await request('event');

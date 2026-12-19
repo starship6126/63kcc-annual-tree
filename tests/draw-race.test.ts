@@ -27,7 +27,7 @@ describe('actual finish-line order with deterministic shared physics', () => {
     expect(irregular).toEqual(direct);
   });
 
-  it('awards the first three physical crossings within a tick, rather than array order or reveal timestamps', () => {
+  it('records all three physical crossings within a tick, rather than array order or reveal timestamps', () => {
     const race = createDrawRace(entrants(3), 'crossing-order');
     race.balls.forEach((ball, index) => { ball.x = 450 + index * 50; ball.y = RACE_MAP.finishY - ball.radius - [3, 1, 2][index]; ball.vx = 0; ball.vy = 400; });
     advanceDrawRace(race, RACE_STEP_MS);
@@ -48,12 +48,11 @@ describe('actual finish-line order with deterministic shared physics', () => {
     expect(new Set(race.finishes.map(finish => finish.timeMs)).size).toBe(1);
   });
 
-  it('derives server winners solely from the recorded first three finish events', () => {
+  it('awards only the first physical crossing in a fifty-person race', () => {
     const state = run(50, 'actual-physical-order'); const result = simulateDrawRace(entrants(50), 'actual-physical-order');
-    expect(result.winners.map(ticket => ticket.id)).toEqual(state.finishes.slice(0, 3).map(finish => finish.ticketId));
-    expect(result.finishes).toEqual(state.finishes.slice(0, 3)); expect(result.durationMs).toBe(30_000);
+    expect(result.winners.map(ticket => ticket.id)).toEqual([state.finishes[0].ticketId]);
+    expect(result.finishes).toEqual([state.finishes[0]]); expect(result.durationMs).toBe(30_000);
     expect(result.finishes.every(finish => ![24_000, 27_000, 30_000].includes(finish.timeMs))).toBe(true);
-    expect(new Set(result.winners.map(ticket => ticket.id)).size).toBe(3);
   });
 
   it('does not change physical motion when IDs, names or ornament choices change', () => {
@@ -71,7 +70,7 @@ describe('actual finish-line order with deterministic shared physics', () => {
     const race = createDrawRace(frozen, 'duplicate-entry');
     expect(race.balls).toHaveLength(3); expect(new Set(race.balls.map(ball => ball.ticketId)).size).toBe(3);
     expect(race).toEqual(createDrawRace(list, 'duplicate-entry'));
-    expect(simulateDrawRace(frozen, 'duplicate-entry').winners).toHaveLength(3);
+    expect(simulateDrawRace(frozen, 'duplicate-entry').winners).toHaveLength(1);
     expect(frozen).toHaveLength(5);
   });
 
@@ -100,9 +99,9 @@ describe('actual finish-line order with deterministic shared physics', () => {
     expect(RACE_SLOPES.every(slope => slope.by > slope.ay)).toBe(true);
   });
 
-  it('requires a seed and three distinct participants for server finalization', () => {
+  it('requires a seed and at least one participant for server finalization', () => {
     expect(() => createDrawRace(entrants(), '')).toThrow('seed');
-    expect(() => simulateDrawRace(entrants(2), 'too-few')).toThrow('three');
+    expect(() => simulateDrawRace([], 'empty')).toThrow('participants');
   });
 });
 
@@ -168,7 +167,7 @@ describe('bounded completion without seed resampling or fallback picks', () => {
     for (let index = 0; index < 100; index++) { const race = run(3, `sparse-${index}`); expect(race.finishes, `seed sparse-${index}`).toHaveLength(3); }
   });
   it('keeps the demo seed reproducible and derives different physical orders from different seeds', () => {
-    const result = simulateDrawRace(entrants(), 'kcc-annual-demo-race-v1'); expect(result.winners).toHaveLength(3);
+    const result = simulateDrawRace(entrants(), 'kcc-annual-demo-race-v1'); expect(result.winners).toHaveLength(1);
     const orders = Array.from({ length: 6 }, (_, index) => simulateDrawRace(entrants(), `order-${index}`).winners.map(ticket => ticket.id).join(','));
     expect(new Set(orders).size).toBeGreaterThan(1);
   });

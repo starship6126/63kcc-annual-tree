@@ -328,7 +328,7 @@ describe('member account deletion', () => {
   it('allows an entrant to leave when the live round ends and anonymizes both their entrant and winner tickets', async () => {
     memory.state = fixture(2); const owner = await signup('탈퇴전별', '암호한글문장', '삭제대상실명');
     for (const person of memory.state.participants) {
-      person.attendsParty = true;
+      person.attendsParty = person.id === owner.member.id;
       saveLetter(memory.state, person.id, { body: '추첨 편지', ornament: 'star' });
     }
     const draw = drawWinners(memory.state, OPEN);
@@ -338,7 +338,7 @@ describe('member account deletion', () => {
     expect((await remove(owner.cookie)).status).toBe(200);
     const current = (await request('tree')).data.draw;
     expect(current).toMatchObject({ seed: draw.seed, status: 'complete' });
-    expect(current.winners).toHaveLength(3);
+    expect(current.winners).toHaveLength(1);
     for (const group of [current.entrants, current.winners])
       expect(group.find((ticket: { id: string }) => ticket.id === owner.member.ticketId)).toMatchObject({ realName: '탈퇴한 참가자', nickname: '탈퇴한 참가자' });
     expect(JSON.stringify(memory.state)).not.toContain('삭제대상실명');

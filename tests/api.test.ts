@@ -230,7 +230,7 @@ describe('write endpoints and safe errors', () => {
     vi.setSystemTime(OPEN + 30_000);
     const completed = await request('admin/draw/finish', { method: 'POST', cookie: adminCookie });
     expect(completed.res.status).toBe(200); expect(completed.data.draw.status).toBe('complete');
-    expect(completed.data.draw.winners).toHaveLength(3);
+    expect(completed.data.draw.winners).toHaveLength(1);
     expect((await request('admin/draw', { method: 'POST', cookie: adminCookie })).data).toEqual(completed.data);
   });
 

@@ -55,6 +55,32 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('server-authoritative finish-line race protocol', () => {
+  it.each([1, 2])('draws once per click and puts every eligible writer back in the next round (pool of %i)', async count => {
+    memory.state = fixture(4);
+    for (let index = 0; index < count; index++) write(memory.state, index);
+    const ids = memory.state.participants.slice(0, count).map(person => person.ticketId);
+    const seeds = new Set<string>();
+    let previousDrawnAt: string | null = null;
+    for (let round = 0; round < 3; round++) {
+      const response = await start({ previousDrawnAt });
+      expect(response.status).toBe(200);
+      const draw = response.data.draw;
+      expect(draw.entrants.map((ticket: { id: string }) => ticket.id)).toEqual(ids);
+      expect(draw.winners).toEqual([]);
+      expect((await start({ previousDrawnAt })).data.draw).toEqual(draw);
+      seeds.add(draw.seed);
+      previousDrawnAt = draw.drawnAt;
+      vi.setSystemTime(Date.parse(draw.drawnAt) + 30_000);
+      const settled = await finish();
+      expect(settled.status).toBe(200);
+      expect(settled.data.draw.winners).toHaveLength(1);
+      const [winner] = settled.data.draw.winners;
+      expect(ids).toContain(winner.id);
+      expect(settled.data.draw.finishes).toEqual([{ ticketId: winner.id, rank: 1, timeMs: expect.any(Number) }]);
+    }
+    expect(seeds.size).toBe(3);
+  });
+
   it('starts a fresh stage round per click, even within the same millisecond, with the current eligible writers', async () => {
     const first = (await start({ previousDrawnAt: null })).data.draw;
     const originalTickets = first.entrants.map((t: { id: string }) => t.id);
@@ -86,7 +112,7 @@ describe('server-authoritative finish-line race protocol', () => {
     expect((await request('admin/draw', { method: 'POST', cookie: attendee(), input: { previousDrawnAt: old.drawnAt } })).status).toBe(401);
     expect(memory.state!.draw).toEqual(old);
     const round = (await start({ previousDrawnAt: old.drawnAt })).data.draw;
-    expect(round).toMatchObject({ status: 'running', engineVersion: 1 });
+    expect(round).toMatchObject({ status: 'running', engineVersion: 2 });
     expect(round.drawnAt).not.toEqual(old.drawnAt);
   });
 
@@ -107,13 +133,13 @@ describe('server-authoritative finish-line race protocol', () => {
     vi.setSystemTime(OPEN + 29_999); expect((await finish()).status).toBe(409);
     vi.setSystemTime(OPEN + 30_000); const completed = await finish(); expect(completed.status).toBe(200);
     expect(completed.data.draw).toMatchObject({ status: 'complete', seed: started.data.draw.seed, entrants: started.data.draw.entrants });
-    expect(completed.data.draw.winners).toHaveLength(3);
+    expect(completed.data.draw.winners).toHaveLength(1);
     expect(memory.state).toMatchObject({ writingOpen, readingOpen: false, revealedAt: null });
     expect((await start()).data.draw).toEqual(completed.data.draw);
   });
 
-  it.each([0, 1, 2])('rejects a fresh official race with only %i registered writers and does not change settings', async count => {
-    memory.state = fixture(4); for (let index = 0; index < count; index++) write(memory.state, index);
+  it('rejects a fresh official race with no eligible writers and does not change settings', async () => {
+    memory.state = fixture(4);
     const before = structuredClone(memory.state);
     expect((await start()).status).toBe(400); expect(memory.state).toEqual(before); expect(memory.writes).toBe(0);
   });
@@ -144,10 +170,11 @@ describe('server-authoritative finish-line race protocol', () => {
     expect(beforeDraw.data.ornaments).toEqual([{ id: publicId, ornament: 'heart', slot: 0, nickname: '별명0' }]);
     for (const value of [extraId, firstPrivateId, secondPrivateId, 'PRIVATE-EXTRA', 'PRIVATE-WRITER-ONE', 'PRIVATE-WRITER-TWO']) expect(JSON.stringify(beforeDraw.data)).not.toContain(value);
     const recipient = await request('event', { cookie: attendee(1) }); expect(recipient.data.inboxCount).toBe(3); expect(recipient.data.stats.eligible).toBe(1);
-    expect((await start()).status).toBe(400);
+    const solo = await start();
+    expect(solo.status).toBe(200); expect(solo.data.draw.entrants).toHaveLength(1);
     const publicThree = await send(3, 'PUBLIC-THREE', 'bell');
     await send(5, 'PUBLIC-FIVE', 'snow');
-    const started = await start(); expect(started.status).toBe(200);
+    const started = await start({ previousDrawnAt: solo.data.draw.drawnAt }); expect(started.status).toBe(200);
     const expectedIds = [0, 3, 5].map(index => memory.state!.participants[index].ticketId);
     expect(started.data.draw.entrants.map((ticket: { id: string }) => ticket.id)).toEqual(expectedIds);
     expect(started.data.draw.entrants.map((ticket: { ornament: string }) => ticket.ornament)).toEqual(['heart', 'bell', 'snow']);
@@ -161,10 +188,10 @@ describe('server-authoritative finish-line race protocol', () => {
     expect((await request(`admin/participants/${memory.state!.participants[5].ticketId}/attendance`, { method: 'PATCH', cookie: operator(), input: { attendsParty: false } })).status).toBe(200);
     const live = await request('event'); expect(live.data.stats).toEqual({ letters: 1, participants: 6, eligible: 0 });
     expect(live.data.draw).toEqual(snapshot); expect((await start()).data.draw).toEqual(snapshot);
-    vi.setSystemTime(OPEN + 30_000);
+    vi.setSystemTime(Date.parse(snapshot!.drawnAt) + 30_000);
     const completed = await request('event'); expect(completed.data.draw.status).toBe('complete');
     expect(completed.data.draw.entrants).toEqual(snapshot!.entrants);
-    expect(completed.data.draw.winners).toHaveLength(3);
+    expect(completed.data.draw.winners).toHaveLength(1);
     expect(completed.data.draw.winners.every((ticket: { id: string }) => expectedIds.includes(ticket.id))).toBe(true);
     expect((await start()).data.draw).toEqual(completed.data.draw);
     expect(memory.state!.draw).toEqual(completed.data.draw);
@@ -173,7 +200,7 @@ describe('server-authoritative finish-line race protocol', () => {
   it('starts one seeded race with one entrant per person and no preselected winners, ignoring client controls', async () => {
     const result = await start({ seed: 'client-controlled-seed', winners: [{ id: 'attacker' }], entrants: [{ id: 'attacker' }], status: 'complete' });
     expect(result.status).toBe(200);
-    expect(result.data.draw).toMatchObject({ status: 'running', engineVersion: 1, winners: [] });
+    expect(result.data.draw).toMatchObject({ status: 'running', engineVersion: 2, winners: [] });
     expect(result.data.draw.seed).toEqual(expect.any(String));
     expect(result.data.draw.seed).not.toBe('client-controlled-seed');
     expect(result.data.draw.entrants).toHaveLength(8);
@@ -198,18 +225,17 @@ describe('server-authoritative finish-line race protocol', () => {
     expect(memory.state).toEqual(before); expect(memory.writes).toBe(writes);
   });
 
-  it('stores the first three simulated finishers after thirty seconds and never accepts posted winners', async () => {
+  it('stores only the first simulated finisher after thirty seconds and never accepts posted winners', async () => {
     const started = await start(); vi.setSystemTime(OPEN + 30_000);
     const finished = await finish({ winners: [{ id: 'attacker', nickname: '조작된당첨자' }], seed: 'replacement-seed', finishes: [{ ticketId: 'attacker', timeMs: 0, rank: 1 }] });
     expect(finished.status).toBe(200); expect(finished.data.draw.status).toBe('complete');
     expect(finished.data.draw.seed).toBe(started.data.draw.seed);
     expect(finished.data.draw.entrants).toEqual(started.data.draw.entrants);
-    expect(finished.data.draw.winners).toHaveLength(3);
-    expect(new Set(finished.data.draw.winners.map((entry: { id: string }) => entry.id)).size).toBe(3);
+    expect(finished.data.draw.winners).toHaveLength(1);
     const finishes = finished.data.draw.finishes as { ticketId: string; rank: number; timeMs: number }[];
-    expect(finishes).toHaveLength(3); expect(finishes.map(entry => entry.rank)).toEqual([1, 2, 3]);
+    expect(finishes).toHaveLength(1); expect(finishes[0].rank).toBe(1);
     expect(finishes.map(entry => entry.ticketId)).toEqual(finished.data.draw.winners.map((entry: { id: string }) => entry.id));
-    expect(finishes.every((entry, index) => Number.isFinite(entry.timeMs) && (index === 0 || entry.timeMs >= finishes[index - 1].timeMs))).toBe(true);
+    expect(finishes[0].timeMs).toBeGreaterThan(0); expect(finishes[0].timeMs).toBeLessThanOrEqual(30_000);
     expect(JSON.stringify(finished.data)).not.toContain('attacker');
     expect((await finish()).data).toEqual(finished.data);
     expect((await start()).data).toEqual(finished.data);
@@ -221,7 +247,7 @@ describe('server-authoritative finish-line race protocol', () => {
     const responses = await Promise.all(Array.from({ length: 4 }, () => finish()));
     expect(responses.every(result => result.status === 200)).toBe(true);
     expect(responses.every(result => JSON.stringify(result.data) === JSON.stringify(responses[0].data))).toBe(true);
-    expect(responses[0].data.draw.winners).toHaveLength(3);
+    expect(responses[0].data.draw.winners).toHaveLength(1);
     expect(memory.state!.draw).toEqual(responses[0].data.draw);
   });
 
@@ -233,7 +259,7 @@ describe('server-authoritative finish-line race protocol', () => {
     vi.setSystemTime(OPEN + 30_000);
     const settled = await request('event');
     expect(settled.status).toBe(200); expect(settled.data.draw.status).toBe('complete');
-    expect(settled.data.draw.winners).toHaveLength(3); expect(memory.writes).toBe(writes + 1);
+    expect(settled.data.draw.winners).toHaveLength(1); expect(memory.writes).toBe(writes + 1);
     expect(memory.state!.draw).toEqual(settled.data.draw);
     expect(settled.response.headers.get('vary')).toBe('Cookie');
     const after = memory.writes; expect((await request('event')).data.draw).toEqual(settled.data.draw); expect(memory.writes).toBe(after);
